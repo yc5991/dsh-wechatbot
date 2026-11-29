@@ -1,4 +1,4 @@
-# WeChat bot bridge
+# WeChat Bot
 
 Zero-injection WeChat bot bridge for **macOS** and **Windows (WeChat 4.x)**, driven by ordinary DSH sessions with durable transcripts and memory.
 
@@ -20,17 +20,16 @@ Everything runs through OS-level window APIs, UI Automation, system notification
 
 | Tool | Purpose |
 |---|---|
-| `wechat_read` | Verify visible messages belonging to the current session. Windows tries UIA first; group chats try drag-copy with OCR fallback; capture-protected mode skips screenshots. |
-| `wechat_send` | Sanitize text, verify the foreground target window, then paste and send |
-| `wechat_send_many` | Send multiple short bubbles with human-like pauses |
+| `wechat_read` | Read current-session messages. With capture-protected mode enabled, desktop chat content comes from system notifications. |
+| `wechat_send` | Send bubbles in order. In enabled macOS desktop groups, each bubble can also name members to select from WeChat's mention picker. |
 | `wechat_stickers` | Search labeled native WeChat favorites or click-send one by ID |
-| `wechat_send_image` | Send an image from the bot's local `stickers/` directory |
+| `wechat_send_image` | Send an image from the bot's local `data/stickers/` directory |
 
 ## Vision, stickers, and capture-protected mode
 
-- **Capture-protected mode**: Toggle **Capture-protected mode** directly in Overview → **WeChat window preview** (also auto-detected when OS window sharing state is `0` / `WDA_EXCLUDEFROMCAPTURE`). When active, window screenshots, OCR, per-turn image attachments, and composer pixel checks are bypassed; target verification relies on the detached window's native title, and group reads use geometry-based drag-copy (plus UIA on Windows).
+- **Capture-protected mode**: Enable it under Bot settings → Advanced → Desktop WeChat bridge. Desktop messages come only from system notifications. Sending uses the detached window title for target verification.
 - **Per-turn vision**: When `attachScreenshot` is enabled and capture-protected mode is off, turns include a downscaled capture starting from the first matched message of the batch.
-- **Native favorites**: Sync WeChat favorites in **Bot settings → Stickers**, auto-label them with DSH vision, edit tags manually, and click-send from the native picker.
+- **Native favorites**: Sync WeChat favorites in **Bot settings → Stickers**, label them in a separate session using the normal chat preset, edit the tags manually, and click-send from the native picker.
 
 ## Configuration
 
@@ -44,13 +43,12 @@ Everything runs through OS-level window APIs, UI Automation, system notification
 | `dragCopyEnabled` | `true` | Allow group transcript drag-selection and clipboard copy |
 | `ocrEnabled` / `scan.intervalMinutes` | `true` / `5` | Allow OCR reads and periodic background scans |
 | `reuseWindowMinutes` | `3` | Quiet window within which new messages join the active session |
-| `archiveAfterMinutes` | `5` | Silence threshold before summarizing into `MEMORY.md` and archiving |
-| `includeSessionMemory` | `false` | Inject summaries from earlier sessions into new conversations |
+| `archiveAfterMinutes` | `5` | Silence threshold before saving recent chat topics and archiving |
 | `dailyProactiveLimit` | `1000` | Daily send cap shared across all chats (`0` = unlimited) |
 | `replyDelayMinSeconds` / `replyDelayMaxSeconds` | `0.8` / `2.4` | Random composing pause before sending |
 
 ## Prompt composition & safety
 
-- **First turn of a session**: injects `AGENT.md`, `PERSONA.md`, and any extra `*.md` role files in the agent directory (excluding `MEMORY.md`), followed by incoming messages and optional memory.
-- **Subsequent turns**: injects only newly arrived messages and optional memory, avoiding repeated system prompt cost.
-- **Foreground & path guards**: every WeChat action is serialized and re-verifies window ID, foreground focus, native title, and coordinates right before paste and submit; `wechat_send_image` resolves symlinks and restricts files strictly to `<agentDir>/stickers`.
+- **System prompt**: DSH receives the current `AGENT.md`, shared `PERSONA.md`, selected memory from the main memory and current chat file, and the chat name, workspace and session mode. The selected memory section is at most 1,200 characters.
+- **Conversation turns**: incoming messages and attachments are delivered separately. Memory and task access follow the current chat and workspace scope.
+- **Foreground & path guards**: every desktop send uses the guarded target window. `wechat_send_image` restricts files to `data/stickers/`.

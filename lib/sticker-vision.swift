@@ -235,7 +235,7 @@ func frameOf(_ row: [String: Any]) -> CGRect? {
     return CGRect(dictionaryRepresentation: bounds)
 }
 
-func interactIfWeChatIsFront(windowID: Int, frame: CGRect, point: CGPoint, title: String, scroll: Int32?) {
+func interactIfWeChatIsFront(windowID: Int, frame: CGRect, point: CGPoint, title: String, scroll: Int32?, exactWindow: Bool) {
     guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == "com.tencent.xinWeChat",
           let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
           let window = rows.first(where: { ($0[kCGWindowNumber as String] as? Int) == windowID }),
@@ -243,6 +243,7 @@ func interactIfWeChatIsFront(windowID: Int, frame: CGRect, point: CGPoint, title
           frame.contains(point),
           let front = rows.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && frameOf($0)?.contains(point) == true }),
           (front[kCGWindowOwnerPID as String] as? pid_t) == app.processIdentifier,
+          !exactWindow || (front[kCGWindowNumber as String] as? Int) == windowID,
           let main: AXUIElement = attribute(AXUIElementCreateApplication(app.processIdentifier), kAXMainWindowAttribute),
           let location: AXValue = attribute(main, kAXPositionAttribute),
           let nativeTitle: String = attribute(main, kAXTitleAttribute), nativeTitle.trimmingCharacters(in: .whitespacesAndNewlines) == title else {
@@ -277,7 +278,9 @@ func interactIfWeChatIsFront(windowID: Int, frame: CGRect, point: CGPoint, title
 
 let args = Array(CommandLine.arguments.dropFirst())
 guard let mode = args.first else { exit(2) }
-if mode == "fingerprints" {
+if mode == "permission" {
+    result(["screenRecording": CGPreflightScreenCaptureAccess()])
+} else if mode == "fingerprints" {
     guard args.count == 2, let data = try? Data(contentsOf: URL(fileURLWithPath: args[1])),
           let images = try? JSONDecoder().decode([String: String].self, from: data) else { exit(2) }
     let keys = images.compactMapValues { path -> String? in
@@ -286,14 +289,14 @@ if mode == "fingerprints" {
         return visualKey(detail)
     }
     result(keys)
-} else if mode == "click" || mode == "scroll" {
-    guard args.count == (mode == "click" ? 9 : 10), let id = Int(args[1]), let x = Double(args[2]), let y = Double(args[3]),
+} else if mode == "click" || mode == "toolbar-click" || mode == "scroll" {
+    guard args.count == (mode == "scroll" ? 10 : 9), let id = Int(args[1]), let x = Double(args[2]), let y = Double(args[3]),
           let width = Double(args[4]), let height = Double(args[5]),
           let clickX = Double(args[6]), let clickY = Double(args[7]) else { exit(2) }
     let scroll = mode == "scroll" ? Int32(args[9]) : nil
     if mode == "scroll", scroll == nil { exit(2) }
     interactIfWeChatIsFront(windowID: id, frame: CGRect(x: x, y: y, width: width, height: height),
-                           point: CGPoint(x: clickX, y: clickY), title: args[8], scroll: scroll)
+                           point: CGPoint(x: clickX, y: clickY), title: args[8], scroll: scroll, exactWindow: mode == "toolbar-click")
 } else {
     guard args.count >= 4, let raster = Raster(args[1]),
           let width = Double(args[2]), let height = Double(args[3]), width > 0, height > 0 else { exit(2) }

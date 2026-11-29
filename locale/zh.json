@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "微信机器人桥接",
-    "description": "面向 macOS 与 Windows 的零注入微信机器人桥接，支持群聊与私聊、原生收藏表情、会话记忆及防截屏模式。",
-    "detail": "docs/DETAIL.md"
+    "title": "微信机器人",
+    "description": "通过微信官方 iLink 协议连接微信私聊，在 DSH 中运行微信机器人。",
+    "detail": "docs/PANEL.md"
   }
 }

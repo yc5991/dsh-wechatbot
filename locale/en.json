@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "dsh-wechatbot",
-    "description": "Zero-injection WeChat bot bridge for macOS and Windows with group and private chats, native stickers, session memory, and capture-protected mode.",
-    "detail": "docs/DETAIL.md"
+    "title": "WeChat Bot",
+    "description": "Connect to private WeChat chats through the official iLink protocol and run a WeChat bot in DSH.",
+    "detail": "docs/PANEL.md"
   }
 }

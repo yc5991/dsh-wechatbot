@@ -12,7 +12,7 @@ import { MessageNotifier } from '../lib/notifier.js'
 import { parseClipboardTranscript } from '../lib/transcript.js'
 import { jitterComposerPoint, normalizeAntiDetection, shouldTypeViaKeyboard, splitTypingChunks } from '../lib/humanize.js'
 import { encodeQrMatrix, qrSvgDataUrl } from '../lib/qrcode-svg.js'
-import { decryptAesEcb, encryptAesEcb, ILINK_ACTIVE_WINDOW_MS, IlinkLoginManager, IlinkStore, parseWeixinAesKey, parseWeixinJson } from '../lib/ilink.js'
+import { decryptAesEcb, encryptAesEcb, formatIlinkMessage, ILINK_ACTIVE_WINDOW_MS, IlinkBridge, IlinkLoginManager, IlinkStore, parseWeixinAesKey, parseWeixinJson } from '../lib/ilink.js'
 import { fallbackDragSelections } from '../lib/transcript.js'
 import { isInQuietHours, shouldReply } from '../lib/dedupe.js'
 import { ScheduleStore } from '../lib/schedules.js'
@@ -34,6 +34,7 @@ test('defaults, multi-format clipboard parser, and anti-detection humanize primi
 
   assert.equal(shouldTypeViaKeyboard('日常短句直接敲字'), true)
   assert.equal(shouldTypeViaKeyboard('带链接走粘贴 https://example.com'), false)
+  assert.equal(shouldTypeViaKeyboard('@成员 原样粘贴'), false)
   assert.equal(shouldTypeViaKeyboard('日常短句', 'paste'), false)
 
   const sample = '说白了就是 API 代购中转站，懂了吧？'
@@ -98,6 +99,13 @@ test('macOS drag-copy truncation fallback and sharing=0 capture-free read/type/p
   assert.equal(pasteSpy.mock.callCount(), 0)
   assert.equal((await client.send('链接自动走粘贴 https://example.com', { requireFront: true })).mode, 'paste')
   assert.equal(pasteSpy.mock.callCount(), 1)
+  client.privateChat = true
+  client.delayMin = 2
+  client.delayMax = 3
+  const privateReply = await client.send('这是本来会逐字输入的一条普通回复', { requireFront: true })
+  assert.equal(privateReply.mode, 'paste')
+  assert.equal(privateReply.delaySeconds, 0)
+  assert.equal(typed.length, 2)
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-img-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -105,6 +113,75 @@ test('macOS drag-copy truncation fallback and sharing=0 capture-free read/type/p
   writeFileSync(img, Buffer.from('89504e470d0a1a0a', 'hex'))
   assert.equal((await client.sendImage(img)).kind, 'image')
   assert.equal(forbidden.mock.callCount(), 0)
+})
+
+test('macOS send submits only after a native mention and matching draft are confirmed', async (t) => {
+  t.mock.property(process, 'platform', 'darwin')
+  const client = new MacOSWeChatClient({ expectedGroup: '测试群', replyDelayMinSeconds: 0, replyDelayMaxSeconds: 0 })
+  const window = { title: '测试群' }
+  let draft = ''
+  let clipboard = ''
+  let selection = 'selected'
+  t.mock.method(client, 'prepareSend', async () => window)
+  t.mock.method(client, 'readComposerText', async () => '')
+  t.mock.method(client, 'assertFrontChat', async () => {})
+  t.mock.method(client, 'clickComposer', async () => {})
+  t.mock.method(client, 'keystroke', async () => { draft += '@' })
+  t.mock.method(client, 'typeIntoComposer', async (value) => { draft += value })
+  t.mock.method(client, 'setClipboard', async (value) => { clipboard = value })
+  t.mock.method(client, 'readClipboardText', async () => clipboard)
+  t.mock.method(client, 'pasteIntoComposer', async () => { draft += clipboard })
+  t.mock.method(client, 'clearComposer', async () => { draft = '' })
+  const submit = t.mock.method(client, 'pressReturn', async () => { draft = '' })
+  t.mock.method(client, 'mentionAction', async (_window, action) => {
+    if (action === 'draft') return draft
+    if (selection === 'ambiguous') throw new Error('群成员候选存在同名')
+    if (selection === 'selected') draft += '\u2005'
+  })
+
+  const outcome = await client.send('请看更新', { mentions: ['测试成员'] })
+  assert.equal(outcome.sent, '@测试成员 请看更新')
+  assert.equal(outcome.mode, 'mention')
+  assert.equal(submit.mock.callCount(), 1)
+  selection = 'ambiguous'
+  await assert.rejects(client.send('请看更新', { mentions: ['测试成员'] }), /同名/)
+  assert.equal(draft, '')
+  selection = 'plain-text'
+  await assert.rejects(client.send('请看更新', { mentions: ['测试成员'] }), /无法确认/)
+  assert.equal(submit.mock.callCount(), 1)
+  assert.equal(draft, '')
+})
+
+test('iLink restores inline, cached, partial and missing quotes without crossing peers', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-quotes-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const store = new IlinkStore(root)
+  const bridge = new IlinkBridge({ store })
+  const account = { accountId: 'quote-bot' }
+  const message = (peer, id, text, extra = {}) => ({
+    from_user_id: peer, message_type: 1, message_id: id,
+    item_list: [{ type: 1, text_item: { text }, ...extra }],
+  })
+  const parse = (peer, msg) => bridge.normalizeInboundMessage(msg, { userId: peer, name: peer }, account)
+  await parse('a', message('a', 'm1', '开头 甲 结尾，开头 乙 结尾', { msg_id: 'item-1' }))
+  const cached = await parse('a', message('a', 'm2', '这段呢', { ref_msg: {
+    title: '原来的摘要', message_item: { msg_id: 'item-1' },
+    partial_text: { start: '开头', end: '结尾', startindex: 1, endindex: 1 },
+  } }))
+  assert.equal(cached.content, '这段呢')
+  assert.equal(cached.quoted[0].replyToId, 'item-1')
+  assert.equal(cached.quoted[0].text, '开头 乙 结尾')
+  assert.equal(cached.quoted[0].fromUserId, 'a')
+  assert.match(formatIlinkMessage(cached), /局部引用/)
+  const uncached = await parse('b', message('b', 'm3', '', { ref_msg: { svr_id: 'm1', title: '有摘要' } }))
+  assert.equal(uncached.quoted[0].source, 'missing')
+  assert.match(formatIlinkMessage(uncached), /有摘要.*没有收到可还原的引用正文/)
+  const inline = await parse('a', message('a', 'm4', '收到', { ref_msg: {
+    svr_id: 'external-id', message_item: { type: 1, text_item: { text: '服务端提供的正文' } },
+  } }))
+  assert.equal(inline.quoted[0].text, '服务端提供的正文')
+  assert.equal(inline.quoted[0].source, 'inline')
+  assert.equal(inline.quoted[0].fromUserId, undefined)
 })
 
 test('panel API saves captureProtected and antiDetection settings and blocks /screenshot', async (t) => {
@@ -313,11 +390,11 @@ test('qrcode-svg generator, lossless uint64/AES helpers, and iLink QR login stat
   store.saveQuote('bot01-im-bot', 'svr-777', { direction: 'outbound', body: '上一条报价单' })
   assert.equal(store.findQuote('bot01-im-bot', 'svr-777').body, '上一条报价单')
 
-  const mem = new MemoryStore({ dir: join(dir, 'mem'), maxEntries: 1 })
-  mem.appendNote('每天早上提醒看 CI')
-  mem.append('闲聊 1', '2026-11-26 10:00')
-  mem.append('闲聊 2', '2026-11-26 10:05')
-  assert.match(mem.contextForPrompt({ entries: 0, includeNotes: true }), /每天早上提醒看 CI/)
+  const mem = new MemoryStore({ agentDir: join(dir, 'mem'), dataDir: dir })
+  const scope = '0123456789abcdef0123'
+  mem.add(scope, 'agreements', '每天早上提醒看 CI')
+  assert.match(mem.contextForPrompt(scope, ''), /每天早上提醒看 CI/)
+  assert.doesNotMatch(mem.contextForPrompt('11111111111111111111', ''), /每天早上提醒看 CI/)
 
   const sched = new ScheduleStore(dir)
   const job = sched.add({ targetId: 't1', accountId: 'bot01-im-bot', label: '早安', kind: 'once', runAt: now - 1000 })

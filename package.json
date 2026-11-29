@@ -1,8 +1,8 @@
 {
   "name": "dsh-wechatbot",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
-  "description": "Official WeChat (iLink ClawBot) private chatbot and remote personal assistant plugin for DSH, with dual-layer Harness control, bidirectional file transfer, and memory-driven reminders.",
+  "description": "Connect to private WeChat chats through the official iLink protocol and run a WeChat bot in DSH.",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -11,8 +11,6 @@
     "./locale/*.json": "./locale/*.json",
     "./reply-preset": "./lib/agent-preset.js",
     "./reply-preset/locale/*.json": "./locale/reply-preset/*.json",
-    "./sticker-labels-preset": "./lib/agent-preset.js",
-    "./sticker-labels-preset/locale/*.json": "./locale/sticker-labels-preset/*.json",
     "./icon": "./icon.svg"
   },
   "files": [

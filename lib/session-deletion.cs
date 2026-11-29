@@ -99,7 +99,7 @@ public static class SessionDeleteWorker
         string id = args[1];
         if (!ValidId(id)) return 2;
 
-        string jobDir = Path.Combine(root, "dsh-wechatbot", "pending-deletions");
+        string jobDir = Path.Combine(root, "dsh-wechatbot", "data", "sessions", "pending-deletions");
         string jobPath = Path.Combine(jobDir, id + ".json");
         string workerLockPath = Path.Combine(jobDir, id + ".worker-lock");
 

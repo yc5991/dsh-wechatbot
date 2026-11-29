@@ -5,6 +5,11 @@ package-lock.json
 .legacy-backup/
 
 # 运行时数据不进版本库：人设、记忆、会话
+/data/
+/ilink/
+/workspace/
+/.env
+/.env.*
 agent/PERSONA.md
 agent/AGENT.md
 agent/MEMORY.md

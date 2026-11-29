@@ -8,7 +8,7 @@ guard arguments.count == 4, let parent = pid_t(arguments[3]) else { exit(2) }
 let files = FileManager.default
 let root = URL(fileURLWithPath: arguments[1], isDirectory: true).standardizedFileURL
 let id = arguments[2]
-let jobDir = root.appendingPathComponent("dsh-wechatbot/pending-deletions", isDirectory: true)
+let jobDir = root.appendingPathComponent("dsh-wechatbot/data/sessions/pending-deletions", isDirectory: true)
 let jobPath = jobDir.appendingPathComponent(id + ".json")
 let isRealProfile = root.resolvingSymlinksInPath().path == files.homeDirectoryForCurrentUser
     .appendingPathComponent(".dsh").resolvingSymlinksInPath().path

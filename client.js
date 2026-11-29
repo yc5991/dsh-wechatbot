@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-wechatbot',
   factory(require) {
     const React = require('react')
+    const { Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
     const { createElement: h, useEffect, useRef, useState } = React
     const zh = navigator.language.toLowerCase().startsWith('zh')
     const t = (chinese, english) => zh ? chinese : english
@@ -30,6 +31,8 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
+      /* DSH renders a bordered section even for the empty bundle detail document. */
+      [data-detail-document]:has(+ [data-plugin-config] [data-dsh-wechatbot]) { display: none; }
       [data-dsh-wechatbot] {
         --wb-fg: var(--dsw-alias-label-primary, #24272d);
         --wb-muted: var(--dsw-alias-label-secondary, #646b78);
@@ -47,6 +50,7 @@ window.__ModuleLoader__.load({
         max-width: 1120px;
         margin: 0 auto;
         padding: 2px 0 12px;
+        container-type: inline-size;
       }
       [data-dsh-wechatbot] * { box-sizing: border-box; }
       [data-dsh-wechatbot] h2, [data-dsh-wechatbot] h3, [data-dsh-wechatbot] p, [data-dsh-wechatbot] dl { margin: 0; }
@@ -73,8 +77,15 @@ window.__ModuleLoader__.load({
       .dshwb-btn[data-tone="danger"] { color: var(--wb-danger); }
       .dshwb-btn:disabled { opacity: .55; cursor: default; }
       [data-dsh-wechatbot] :focus-visible { outline: 2px solid var(--wb-brand); outline-offset: 2px; }
-      .dshwb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+      .dshwb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
       .dshwb-chat-config { grid-column: 1 / -1; }
+      .dshwb-overview-card { display: flex; flex-direction: column; gap: 12px; height: 354px; }
+      .dshwb-overview-card > .dshwb-toolbar, .dshwb-chat-config > .dshwb-toolbar { margin-bottom: 0 !important; }
+      .dshwb-overview-title { min-height: 28px; display: flex; align-items: center; }
+      .dshwb-recent-sends { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; border-top: 1px solid var(--wb-border); padding-top: 12px; }
+      .dshwb-recent-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; padding-right: 4px; }
+      .dshwb-recent-scroll > :first-child { border-top: 0; padding-top: 0; }
+      .dshwb-recent-scroll > .dshwb-send-item + .dshwb-send-item { margin-top: 10px; }
       .dshwb-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
       .dshwb-metrics > div { padding: 8px; border-radius: 8px; background: var(--wb-bg); }
       .dshwb-metrics dt { color: var(--wb-muted); font-size: 12px; }
@@ -87,9 +98,29 @@ window.__ModuleLoader__.load({
       .dshwb-setting-block, .dshwb-target-name { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
       .dshwb-setting-block { align-items: flex-start; flex-direction: column; }
       .dshwb-candidate-list { max-height: 190px; overflow: auto; }
-      .dshwb-settings-layout { display: grid; align-items: start; grid-template-columns: minmax(105px, 145px) minmax(0, 1fr); gap: 16px; }
-      .dshwb-settings-nav { display: grid; gap: 6px; }
-      .dshwb-settings-nav button { text-align: left; }
+      .dshwb-settings-layout { display: grid; align-items: start; grid-template-columns: minmax(120px, 155px) minmax(0, 1fr); gap: 18px; }
+      .dshwb-settings-nav { display: grid; gap: 4px; }
+      .dshwb-settings-nav button { border-color: transparent; background: transparent; text-align: left; }
+      .dshwb-settings-nav button[aria-pressed="true"] { border-color: transparent; background: var(--wb-hover); font-weight: 650; }
+      .dshwb-settings-content { min-width: 0; display: grid; gap: 10px; }
+      .dshwb-setting-list { display: grid; gap: 4px; min-width: 0; }
+      .dshwb-setting-item { border-radius: 10px; }
+      .dshwb-setting-item[data-expanded="true"] { background: var(--wb-hover); }
+      .dshwb-setting-row { display: flex; align-items: center; gap: 10px; padding-right: 10px; }
+      .dshwb-setting-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0;
+        padding: 6px 8px; text-align: left; font: inherit; color: inherit; background: transparent; border: 0; border-radius: 10px; cursor: pointer; }
+      .dshwb-setting-row:hover { background: var(--wb-hover); border-radius: 10px; }
+      .dshwb-setting-icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 10px;
+        border: 1px solid var(--wb-border); background: var(--wb-surface); color: var(--dsw-alias-state-business-primary, var(--wb-brand)); }
+      .dshwb-setting-title { display: block; font-weight: 625; }
+      .dshwb-setting-chevron { width: 7px; height: 7px; margin-inline: auto 3px; flex: none; color: var(--wb-muted);
+        border-right: 1.5px solid; border-bottom: 1.5px solid; transform: rotate(-45deg); }
+      .dshwb-setting-open[aria-expanded="true"] .dshwb-setting-chevron { transform: rotate(45deg); }
+      .dshwb-setting-detail { padding: 5px 14px 14px 58px; }
+      .dshwb-setting-detail > .dshwb-setting-list { margin-top: 9px; }
+      .dshwb-setting-detail > .dshwb-fields:first-child { margin-top: 4px; }
+      .dshwb-settings .dshwb-save { justify-content: flex-end; min-height: 46px; }
+      .dshwb-settings .dshwb-save > p { margin-right: auto; }
       .dshwb-btn[aria-pressed="true"] { border-color: var(--wb-brand); }
       .dshwb-sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(205px, 100%), 1fr)); gap: 12px; }
       .dshwb-sticker-cell { min-width: 0; padding: 10px; border: 1px solid var(--wb-border); border-radius: 8px; }
@@ -99,16 +130,17 @@ window.__ModuleLoader__.load({
       .dshwb-card { background: var(--wb-surface); border: 1px solid var(--wb-border); border-radius: 12px; padding: 16px; min-width: 0; }
       .dshwb-card h3 + p { margin-top: 4px; }
       .dshwb-card .dshwb-toolbar { margin-bottom: 12px; }
-      .dshwb-frame { display: grid; place-items: center; border: 1px solid var(--wb-border); border-radius: 8px; min-height: 160px; background: var(--wb-bg); margin: 12px 0 8px; overflow: hidden; }
-      .dshwb-frame img { display: block; width: 100%; max-height: 430px; object-fit: contain; }
-      .dshwb-detail { display: grid; grid-template-columns: minmax(84px, 1fr) minmax(0, 1.5fr); gap: 9px 12px; margin: 12px 0 !important; align-items: baseline; }
-      .dshwb-detail dt { color: var(--wb-muted); font-size: 13px; }
-      .dshwb-detail dd { margin: 0; overflow-wrap: anywhere; }
+      .dshwb-frame { position: relative; display: grid; flex: 1; place-items: center; border: 1px solid var(--wb-border); border-radius: 8px; min-height: 0; background: var(--wb-bg); overflow: hidden; }
+      .dshwb-frame > p { padding: 12px; text-align: center; }
+      .dshwb-frame img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
       .dshwb-banner { padding: 9px 12px; margin-bottom: 12px; border: 1px solid var(--wb-border); border-radius: 8px; }
       .dshwb-error { color: var(--wb-danger); overflow-wrap: anywhere; }
       .dshwb-list { display: grid; gap: 0; }
       .dshwb-list-row { padding: 9px 0; border-bottom: 1px solid var(--wb-border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
       .dshwb-list-row:last-child { border-bottom: 0; }
+      .dshwb-target-row { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content; column-gap: 16px; }
+      .dshwb-target-name { min-width: 0; }
+      .dshwb-target-name > button { min-width: 0; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
       .dshwb-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px 18px; margin-top: 13px; }
       .dshwb-field { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
       .dshwb-field-wide { grid-column: 1 / -1; }
@@ -119,22 +151,23 @@ window.__ModuleLoader__.load({
       }
       .dshwb-field input:not([type="checkbox"], [type="file"]), .dshwb-field textarea, .dshwb-field select { width: 100%; }
       [data-dsh-wechatbot] textarea { resize: vertical; }
-      .dshwb-workspace-link { background: none; color: var(--wb-brand); border: 0; padding: 0; text-decoration: underline; cursor: pointer; font: inherit; font-size: 13px; text-align: left; overflow-wrap: anywhere; width: fit-content; max-width: 100%; }
-      .dshwb-workspace-link:disabled { opacity: .55; cursor: default; }
-      .dshwb-document { border-top: 1px solid var(--wb-border); padding-top: 10px; }
       .dshwb-document-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; color: var(--wb-fg); background: var(--wb-bg); border: 1px solid var(--wb-border); border-radius: 8px; padding: 12px; margin: 8px 0 0; font-size: 13px; }
       .dshwb-document .dshwb-list-row { border: 0; padding: 0; }
-      .dshwb-field input[type="checkbox"] { accent-color: var(--wb-brand); width: 16px; height: 16px; margin: 0; }
-      .dshwb-switch { display: flex; align-items: center; gap: 8px; min-height: 28px; }
-      .dshwb-settings fieldset { margin: 0; min-width: 0; }
-      .dshwb-settings .dshwb-delay { border: 0; padding: 0; }
-      .dshwb-settings fieldset:disabled { opacity: .72; }
-      .dshwb-settings summary { cursor: pointer; font-weight: 650; }
+      .dshwb-switch { display: flex; align-items: center; gap: 8px; min-height: 32px; }
       .dshwb-save { position: sticky; bottom: 0; z-index: 1; background: var(--wb-surface); border-top: 1px solid var(--wb-border); padding: 10px 0 2px; }
       @media (max-width: 720px) {
-        .dshwb-grid, .dshwb-fields, .dshwb-settings-layout { grid-template-columns: minmax(0, 1fr); }
+        .dshwb-grid, .dshwb-fields { grid-template-columns: minmax(0, 1fr); }
+        .dshwb-settings .dshwb-delay { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @container (max-width: 680px) {
+        .dshwb-grid, .dshwb-settings-layout { grid-template-columns: minmax(0, 1fr); }
         .dshwb-settings-nav { display: flex; flex-wrap: wrap; }
-        .dshwb-delay .dshwb-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dshwb-target-row { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px 12px; }
+        .dshwb-target-row > .dshwb-actions:last-child { grid-column: 1 / -1; }
+      }
+      @container (max-width: 490px) {
+        .dshwb-setting-detail { padding-left: 14px; }
+        .dshwb-setting-detail > .dshwb-fields:not(.dshwb-delay) { grid-template-columns: minmax(0, 1fr); }
       }
     `
 
@@ -147,9 +180,10 @@ window.__ModuleLoader__.load({
       'data-tone': opts.tone, 'aria-pressed': opts.pressed,
     }, text)
 
-    function Preview({ connected, target, captureProtected, windowCaptureProtected, canEdit, busy, onToggleCaptureProtected }) {
+    function Preview({ connected, target, captureProtected, windowCaptureProtected, busy }) {
       const targetId = target?.id
       const isClawbot = target?.mode === 'clawbot'
+      const captureBlocked = captureProtected || windowCaptureProtected
       const [shot, setShot] = useState(null)
       const [live, setLive] = useState(false)
       const [loading, setLoading] = useState(false)
@@ -158,7 +192,7 @@ window.__ModuleLoader__.load({
       const url = useRef(null)
 
       const capture = async () => {
-        if (controller.current || document.hidden || connected !== true || captureProtected || isClawbot) return false
+        if (controller.current || document.hidden || connected !== true || captureBlocked || isClawbot) return false
         const active = new AbortController()
         controller.current = active
         setLoading(true)
@@ -182,11 +216,14 @@ window.__ModuleLoader__.load({
       }
 
       useEffect(() => {
-        if (!captureProtected) return
+        if (!captureBlocked) return
         setLive(false)
         setError('')
         controller.current?.abort()
-      }, [captureProtected])
+        if (url.current) URL.revokeObjectURL(url.current)
+        url.current = null
+        setShot(null)
+      }, [captureBlocked])
 
       useEffect(() => {
         const hide = () => {
@@ -203,7 +240,7 @@ window.__ModuleLoader__.load({
       }, [])
 
       useEffect(() => {
-        if (!live || connected !== true || captureProtected || isClawbot) return
+        if (!live || connected !== true || captureBlocked || isClawbot) return
         let active = true
         let timer
         const refresh = async () => {
@@ -218,104 +255,189 @@ window.__ModuleLoader__.load({
           window.clearTimeout(timer)
           controller.current?.abort()
         }
-      }, [live, connected, captureProtected, isClawbot])
+      }, [live, connected, captureBlocked, isClawbot])
 
       const connection = connected === null ? t('状态未知', 'Status unknown')
         : connected ? t('已连接', 'Connected') : t('未连接', 'Disconnected')
-      return h('section', { className: cls('card') },
+      return h('section', { className: cls('card overview-card') },
         h('div', { className: cls('toolbar') }, title(t('微信窗口预览', 'WeChat window preview')),
-          actions(
-            h('label', { className: cls('switch') },
-              h('input', {
-                type: 'checkbox',
-                checked: Boolean(captureProtected),
-                disabled: busy || !canEdit,
-                onChange: (event) => onToggleCaptureProtected?.(event.target.checked),
-              }),
-              t('防截屏模式', 'Capture-protected mode')),
-            h('span', { className: cls('status'), 'data-connection': String(connected) }, connection))),
-        windowCaptureProtected && !captureProtected && h('p', { className: cls('error'), role: 'status' },
-          t('检测到微信窗口开启了系统防截屏保护，建议勾选上方「防截屏模式」以跳过截图与输入框 OCR 校验。',
-            'WeChat screen-capture protection detected. Enable Capture-protected mode above to bypass screenshot and OCR checks.')),
+          h('span', { className: cls('status'), 'data-connection': String(connected) }, connection)),
         h('div', { className: cls('frame'), 'aria-busy': loading },
-          isClawbot
-            ? hint(t(`当前选中「${target.name}」为微信官方私聊通道（ClawBot），消息与图片通过后台加密通道直连收发，无需打开桌面微信窗口。`,
-              `Selected "${target.name}" is an official WeChat ClawBot channel. Messages and images transfer directly without a desktop WeChat window.`))
+          error ? h('p', { className: cls('error'), role: 'alert' }, error)
+            : isClawbot ? hint(t('官方私聊使用直连，无桌面预览。', 'Direct chats have no desktop preview.'))
             : captureProtected
-              ? hint(t('已开启防截屏模式：已跳过窗口截图、OCR 与输入框图像核对，使用独立窗口标题校验与无像素收发。',
-                'Capture-protected mode active: window screenshots, OCR, and composer image checks are bypassed.'))
-              : shot ? h('img', { src: shot, alt: t('微信聊天窗口截图', 'WeChat chat window') })
-                : hint(loading ? t('正在截取…', 'Capturing…') : t('暂无预览', 'No preview'))),
+              ? hint(t('防截屏模式已开启，窗口预览已暂停。', 'Preview is paused in capture-protected mode.'))
+              : windowCaptureProtected ? hint(t('微信窗口受保护。可在「高级设置 → 桌面微信桥接」开启防截屏模式。', 'This window is protected. Enable capture-protected mode under Advanced → Desktop WeChat bridge.'))
+                : shot ? h('img', { src: shot, alt: t('微信聊天窗口截图', 'WeChat chat window') })
+                  : hint(loading ? t('正在截取…', 'Capturing…') : t('暂无预览', 'No preview'))),
         actions(
-          button(t('截取一张', 'Capture once'), capture, { disabled: !connected || captureProtected || isClawbot || live || loading || busy }),
+          button(t('截取一张', 'Capture once'), capture, { disabled: !connected || captureBlocked || isClawbot || live || loading || busy }),
           button(live ? t('暂停实时预览', 'Pause live preview') : t('开启实时预览', 'Start live preview'),
-            () => setLive(!live), { disabled: !connected || captureProtected || isClawbot || busy || (loading && !live), pressed: live, tone: 'primary' })),
-        error && h('p', { className: cls('error'), role: 'alert' }, error))
+            () => setLive(!live), { disabled: !connected || captureBlocked || isClawbot || busy || (loading && !live), pressed: live, tone: 'primary' })))
     }
 
     const field = (key, label, type = 'text', options = {}) => ({ key, label, type, ...options })
+    const setting = (id, label, description, options = {}) => ({ id, label, description, fields: [], ...options })
     const groups = [
-      { id: 'sources', label: t('消息来源', 'Message sources'), fields: [
-        field('trigger.onNotification', t('监测系统通知', 'Watch system notifications'), 'boolean'),
-        field('dragCopyEnabled', t('拖拽复制微信信息', 'Read by drag-copy'), 'boolean'),
-        ...[['x1', '起点 X'], ['y1', '起点 Y'], ['x2', '终点 X'], ['y2', '终点 Y']]
-          .map(([key, label]) => field('dragPoints.' + key, t(label, key.toUpperCase()), 'number')),
-        field('ocrEnabled', t('OCR 读屏', 'Read the screen with OCR'), 'boolean'),
-        field('scan.enabled', t('启用定时巡检', 'Enable scheduled scans'), 'boolean'),
-        field('scan.intervalMinutes', t('巡检间隔（分钟）', 'Scan interval (minutes)'), 'number', { min: 1, max: 120 }),
-        field('attachScreenshot', t('使用模型视觉识别', 'Use model vision'), 'boolean'),
-        field('screenshotMaxWidth', t('截图最大宽度（px）', 'Max screenshot width (px)'), 'number', { min: 320, max: 1600 }),
+      { id: 'sources', label: t('消息来源', 'Message sources'), desktopOnly: true, items: [
+        setting('notifications', t('系统通知', 'System notifications'),
+          t('用微信通知发现新消息。', 'Detect new messages from WeChat notifications.'), {
+            toggle: 'trigger.onNotification',
+            help: t('在微信中开启系统通知后，可读取通知携带的正文和 @ 提醒。', 'Enable system notifications in WeChat to read the text and mentions they contain.'),
+          }),
+        setting('drag-copy', t('拖拽复制', 'Drag to copy'),
+          t('复制群聊窗口中可见的消息。', 'Copy visible messages from group chat windows.'), {
+            toggle: 'dragCopyEnabled',
+            captureDependent: true,
+            help: t('需要手动定位时，填写屏幕起点和终点坐标。四项为 0 时自动定位。', 'Enter screen coordinates to set the selection manually. Use four zeros for automatic placement.'),
+            fields: [['x1', '起点 X', 'Start X'], ['y1', '起点 Y', 'Start Y'], ['x2', '终点 X', 'End X'], ['y2', '终点 Y', 'End Y']]
+              .map(([key, zhLabel, enLabel]) => field('dragPoints.' + key, t(zhLabel, enLabel), 'number')),
+          }),
+        setting('ocr', t('OCR 读屏', 'Screen OCR'),
+          t('从聊天窗口提取文字，可定时巡检。', 'Read text from chat windows with optional scheduled scans.'), {
+            toggle: 'ocrEnabled',
+            captureDependent: true,
+            fields: [
+              field('scan.enabled', t('定时巡检', 'Scheduled scans'), 'boolean'),
+              field('scan.intervalMinutes', t('巡检间隔（分钟）', 'Scan interval (minutes)'), 'number', { min: 1, max: 120, requires: 'scan.enabled' }),
+            ],
+          }),
+        setting('vision', t('模型视觉识别', 'Model vision'),
+          t('在回复轮附上聊天截图，供模型理解画面。', 'Attach a chat screenshot to the reply turn for the model.'), {
+            toggle: 'attachScreenshot',
+            captureDependent: true,
+            fields: [field('screenshotMaxWidth', t('截图最大宽度（px）', 'Max screenshot width (px)'), 'number', { min: 320, max: 1600 })],
+          }),
       ] },
-      { id: 'reply', label: t('回复规则', 'Reply rules'), fields: [
-        field('atKeywords', t('召唤关键词', 'Mention keywords'), 'list'),
-        field('proactiveReplyProbability', t('群聊主动接话概率（%）', 'Proactive group reply chance (%)'), 'percent', { min: 0, max: 100 }),
-        field('replyCooldownSeconds', t('群聊回复冷却（秒）', 'Group reply cooldown (seconds)'), 'number', { min: 0, max: 600 }),
-        field('mentionMergeSeconds', t('空 @ 合并等待（秒）', 'Empty-@ merge debounce (s)'), 'number', { min: 0, max: 15, step: 0.5 }),
-        field('dailyProactiveLimit', t('每日发言上限', 'Daily send limit'), 'number', { min: 0, max: 10000, help: t('所有聊天的发送共用额度，0 表示不限。', 'Shared by all chats. 0 means unlimited.') }),
-        field('maxMessageChars', t('单条消息字数上限', 'Max characters per message'), 'number', { min: 20, max: 2000 }),
-        field('maxMessagesPerCall', t('连发信息次数上限', 'Max messages per batch'), 'number', { min: 1, max: 20 }),
-        field('replyDelayMinSeconds', t('最小值', 'Minimum'), 'number', { min: 0, max: 10, step: 0.1 }),
-        field('replyDelayMaxSeconds', t('最大值', 'Maximum'), 'number', { min: 0, max: 30, step: 0.1 }),
-        field('quietHours.enabled', t('开启免打扰时段', 'Enable quiet hours'), 'boolean'),
-        field('quietHours.allowAt', t('免打扰期间仍回应 @', 'Still reply to @ during quiet hours'), 'boolean'),
-        field('quietHours.start', t('免打扰开始（HH:MM）', 'Quiet start (HH:MM)')),
-        field('quietHours.end', t('免打扰结束（HH:MM）', 'Quiet end (HH:MM)')),
+      { id: 'reply', label: t('回复规则', 'Reply rules'), items: [
+        setting('group-mentions', t('群聊 @ 成员', 'Mention group members'),
+          t('允许在 macOS 桌面群聊中 @ 指定成员。', 'Allow mentions of selected members in macOS desktop groups.'), {
+            toggle: 'groupMentionsEnabled', desktopOnly: true, platform: 'darwin',
+            help: t('发送时按群昵称在微信候选列表中选择成员，同名或找不到时会取消该条消息。', 'Select recipients by their exact group display name. The message is skipped if a name is missing or ambiguous.'),
+          }),
+        setting('reply-triggers', t('召唤与接话', 'Mentions and group replies'),
+          t('设置召唤关键词、群聊接话频率及空 @ 等待时间。', 'Set mention keywords, group reply frequency, and the wait after an empty @.'), {
+            desktopOnly: true,
+            fields: [
+              field('atKeywords', t('召唤关键词', 'Mention keywords'), 'list', { wide: true }),
+              field('proactiveReplyProbability', t('群聊主动接话概率（%）', 'Proactive group reply chance (%)'), 'percent', { min: 0, max: 100 }),
+              field('replyCooldownSeconds', t('群聊回复冷却（秒）', 'Group reply cooldown (seconds)'), 'number', { min: 0, max: 600 }),
+              field('mentionMergeSeconds', t('空 @ 合并等待（秒）', 'Empty-@ merge wait (seconds)'), 'number', { min: 0, max: 15, step: 0.5 }),
+            ],
+          }),
+        setting('send-limits', t('发送限制', 'Send limits'),
+          t('管理每日额度、单条字数和连发条数。', 'Set daily, per-message, and per-batch limits.'), {
+            fields: [
+              field('dailyProactiveLimit', t('每日发言上限', 'Daily send limit'), 'number', { min: 0, max: 10000, help: t('所有聊天共用额度，0 表示不限。', 'Shared by all chats. 0 means unlimited.') }),
+              field('maxMessageChars', t('单条消息字数上限', 'Max characters per message'), 'number', { min: 20, max: 2000 }),
+              field('maxMessagesPerCall', t('连发信息次数上限', 'Max messages per batch'), 'number', { min: 1, max: 20 }),
+            ],
+          }),
+        setting('send-delay', t('发送延时', 'Send delay'),
+          t('设置发送前等待的最短和最长时间。', 'Set the minimum and maximum wait before sending.'), {
+            fields: [
+              field('replyDelayMinSeconds', t('最小值（秒）', 'Minimum (seconds)'), 'number', { min: 0, max: 10, step: 0.1 }),
+              field('replyDelayMaxSeconds', t('最大值（秒）', 'Maximum (seconds)'), 'number', { min: 0, max: 30, step: 0.1 }),
+            ],
+          }),
+        setting('quiet-hours', t('免打扰时段', 'Quiet hours'),
+          t('在指定时段暂停非管理员聊天的主动接话。', 'Pause proactive replies in non-admin chats during selected hours.'), {
+            toggle: 'quietHours.enabled',
+            fields: [
+              field('quietHours.start', t('开始时间（HH:MM）', 'Start time (HH:MM)')),
+              field('quietHours.end', t('结束时间（HH:MM）', 'End time (HH:MM)')),
+              field('quietHours.allowAt', t('免打扰期间仍回应 @', 'Still reply to @ during quiet hours'), 'boolean', { wide: true }),
+            ],
+          }),
       ] },
-      { id: 'persona', label: t('人格配置', 'Persona files'), fields: [] },
-      { id: 'stickers', label: t('表情管理', 'Stickers'), fields: [] },
-      { id: 'advanced', label: t('高级设置', 'Advanced'), fields: [
-        field('reuseWindowMinutes', t('会话复用窗口（分钟）', 'Session reuse window (minutes)'), 'number', { min: 1, max: 60 }),
-        field('archiveAfterMinutes', t('静默归档时间（分钟）', 'Archive after inactivity (minutes)'), 'number', { min: 1, max: 120 }),
-        field('maxTurnsPerSession', t('单次会话最大轮次', 'Max turns per session'), 'number', {
-          min: 0,
-          max: 500,
-          help: t('达到该轮次后自动归档并开启新会话，防止长对话人设遗忘（0 表示不限）。', 'Archive and rotate session after N turns to prevent persona drift (0 = unlimited).'),
-        }),
-        field('memoryMaxEntries', t('摘要保留条数', 'Summary entries retained'), 'number', { min: 5, max: 500 }),
-        field('includeSessionMemory', t('跨会话记忆', 'Cross-session memory'), 'boolean'),
-        field('memoryPromptEntries', t('注入记忆条数', 'Memory entries per prompt'), 'number', { min: 0, max: 20 }),
-        field('workspaceTitle', t('工作区名', 'Workspace name')),
-        field('adminPreset', t('管理员助理预设', 'Admin assistant preset'), 'text', {
-          help: t('管理员官方私聊个人助理使用的 DSH 预设，默认 standard（拥有完整读写与执行权限）。', 'DSH preset used by Admin ClawBot Personal Assistant (default: standard).'),
-        }),
-        field('antiDetection.enabled', t('启用防检测拟人化', 'Enable anti-detection humanization'), 'boolean'),
-        field('antiDetection.phraseTyping', t('模拟词组打字输入', 'Phrase-chunked typing'), 'boolean', {
-          help: t('短句按 1~4 字词组节奏逐段输入，避免 100% 剪贴板粘贴特征；长段或链接自动粘贴。', 'Type short lines in 1-4 char phrase chunks instead of clipboard paste.'),
-        }),
-        field('antiDetection.curvedMouse', t('曲线轨迹与随机靶点', 'Curved mouse & Gaussian click jitter'), 'boolean', {
-          help: t('沿贝塞尔加减速曲线移动鼠标，高斯随机采样输入框点击点，连发不重复点击输入框。', 'Use cubic Bézier motion, Gaussian click jitter, and skip redundant clicks.'),
-        }),
-        field('antiDetection.naturalCadence', t('字数关联拟人停顿', 'Length-aware log-normal cadence'), 'boolean', {
-          help: t('根据字数与对数正态分布动态计算构思及连发气泡间隔。', 'Scale composing and inter-bubble pauses with text length.'),
-        }),
-        field('antiDetection.minimalTouch', t('最小化窗口触碰', 'Minimize window touches'), 'boolean', {
-          help: t('通知已有完整正文时不唤醒微信窗口，目标已在前台时不重复置顶。', 'Avoid touching WeChat windows on wake unless screen read is needed.'),
-        }),
-        field('desktopRpaEnabled', t('启用桌面微信桥接', 'Enable desktop WeChat bridge'), 'boolean', {
-          help: t('开启后在面板显示本地桌面微信（群聊/窗口预览/防截屏/表情采集）配置项。', 'Show desktop WeChat client bridge options (group chats, preview, stickers).'),
-        }),
+      { id: 'persona', label: t('人格配置', 'Persona files'), items: [
+        setting('agent', 'AGENT.md', t('定义机器人的职责和行为。', 'Define the bot’s role and behavior.')),
+        setting('persona', 'PERSONA.md', t('设定机器人的身份、语气和表达风格。', 'Set the bot’s identity, tone, and writing style.')),
+        setting('memory', 'MEMORY.md', t('保存跨聊天共享的长期印象和经验。', 'Store long-term impressions and lessons shared across chats.')),
+      ] },
+      { id: 'stickers', label: t('表情管理', 'Stickers'), desktopOnly: true, items: [
+        setting('favorites', t('微信收藏表情', 'WeChat favorites'),
+          t('同步收藏、自动标注和编辑每个表情的使用场景。', 'Sync favorites, auto-label them, and edit when to use each one.')),
+      ] },
+      { id: 'advanced', label: t('高级设置', 'Advanced'), items: [
+        setting('startup', t('打开 DSH 时自动启动', 'Start automatically with DSH'),
+          t('下次打开 DSH 时，启动已就绪的微信通道。', 'Start ready WeChat channels the next time DSH opens.'), {
+            toggle: 'autoStart',
+            help: t('桌面通道需已登录微信并准备好目标聊天窗口。已就绪的官方私聊可独立启动。', 'The desktop channel needs a signed-in WeChat and a ready chat window. Ready ClawBot chats can start independently.'),
+          }),
+        setting('sessions', t('会话管理', 'Session lifecycle'),
+          t('设置会话复用、静默归档和轮次上限。', 'Set when sessions are reused, archived, or rotated.'), {
+            fields: [
+              field('reuseWindowMinutes', t('会话复用窗口（分钟）', 'Session reuse window (minutes)'), 'number', { min: 1, max: 60 }),
+              field('archiveAfterMinutes', t('静默归档时间（分钟）', 'Archive after inactivity (minutes)'), 'number', { min: 1, max: 120 }),
+              field('maxTurnsPerSession', t('单次会话最大轮次', 'Max turns per session'), 'number', {
+                min: 0, max: 500, help: t('达到上限后归档并开启新会话，0 表示不限。', 'Archive and start a new session at this limit. 0 means unlimited.'),
+              }),
+            ],
+          }),
+        setting('workspace', t('工作区与后台任务', 'Workspace and background tasks'),
+          t('设置默认工作区的显示名和后台任务使用的 DSH 预设。', 'Set the default workspace name and the DSH preset for background tasks.'), {
+            fields: [
+              field('workspaceTitle', t('工作区名', 'Workspace name')),
+              field('adminPreset', t('后台任务预设', 'Background task preset'), 'text', {
+                help: t('管理员通过微信派发任务时，新建的 DSH 任务会话使用此预设。默认 standard。', 'New DSH sessions for tasks assigned through the admin WeChat chat use this preset. Defaults to standard.'),
+              }),
+            ],
+          }),
+        setting('desktop-bridge', t('桌面微信桥接', 'Desktop WeChat bridge'),
+          t('实验性功能，需要登录本机微信，可能导致官方风控', 'Experimental. Requires signing in to WeChat on this device and may trigger WeChat account restrictions.'), {
+            toggle: 'desktopRpaEnabled',
+            items: [
+              setting('capture-protected', t('防截屏模式', 'Capture-protected mode'),
+                t('只通过系统通知获取消息，适用于因微信风控而无法截图的桌面端。', 'Read messages only through system notifications when desktop WeChat blocks capture.'), {
+                  toggle: 'captureProtected',
+                  help: t('请在桌面微信中开启系统通知，并确保目标聊天允许通知。机器人能读取通知中显示的内容。', 'Enable system notifications in desktop WeChat and for the target chat. The bot reads the content shown in those notifications.'),
+                }),
+              setting('desktop-interaction', t('微信防检测', 'WeChat interaction settings'),
+                t('调整桌面微信中的输入、鼠标和窗口操作。', 'Adjust typing, mouse movement, and window interactions in desktop WeChat.'), {
+                  toggle: 'antiDetection.enabled',
+                  fields: [
+                    field('antiDetection.phraseTyping', t('模拟词组打字输入', 'Phrase-chunked typing'), 'boolean', {
+                      help: t('短句分段输入，长段或链接使用粘贴。', 'Type short lines in chunks and paste long lines or links.'),
+                    }),
+                    field('antiDetection.curvedMouse', t('曲线轨迹与随机靶点', 'Curved mouse and varied click points'), 'boolean', {
+                      help: t('调整鼠标移动曲线、点击位置和连发时的输入框点击。', 'Vary pointer paths, click positions, and input-box clicks when sending several messages.'),
+                    }),
+                    field('antiDetection.naturalCadence', t('字数关联拟人停顿', 'Length-aware pauses'), 'boolean', {
+                      help: t('按字数调整回复前和连发之间的停顿。', 'Scale composing and inter-message pauses with text length.'),
+                    }),
+                    field('antiDetection.minimalTouch', t('最小化窗口触碰', 'Minimize window touches'), 'boolean', {
+                      help: t('需要读屏时才打开或切换到微信窗口。', 'Only open or switch to the WeChat window when a screen read is needed.'),
+                    }),
+                  ],
+                }),
+            ],
+          }),
       ] },
     ]
+    const itemFields = ({ toggle, label, fields, items = [] }) => [
+      ...(toggle ? [field(toggle, label, 'boolean')] : []), ...fields, ...items.flatMap(itemFields),
+    ]
+    const settingsFields = groups.flatMap(({ items }) => items.flatMap(itemFields))
+    const settingIcons = {
+      notifications: 'M6 17h12l-2-3v-4a4 4 0 0 0-8 0v4l-2 3Zm4 3h4',
+      'drag-copy': 'M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M8 12h8',
+      ocr: 'M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M8 10h8m-8 4h5',
+      vision: 'M3 12s3.5-5 9-5 9 5 9 5-3.5 5-9 5-9-5-9-5Zm11 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+      'reply-triggers': 'M4 5h16v11h-9l-4 4v-4H4V5Zm4 5h8m-8 3h5',
+      'group-mentions': 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0v2c0 2 4 2 4-1v-1a7 7 0 1 0-3 5.8',
+      'send-limits': 'M4 19h16M6 15V9m6 6V5m6 10v-4',
+      'send-delay': 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-8-4v4l3 2',
+      'quiet-hours': 'M19.5 15.2A8 8 0 0 1 9 4.5a8 8 0 1 0 10.5 10.7Z',
+      favorites: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-12 2c2 3 6 3 8 0M9 9h.01M15 9h.01',
+      sessions: 'M7 5h13v14H7M4 8v8m6-7h7m-7 4h7',
+      startup: 'M12 3v8m4-5a7 7 0 1 1-8 0',
+      workspace: 'M4 7h6l2 2h8v10H4V7Z',
+      'desktop-bridge': 'M4 5h16v12H4zm4 15h8m-4-3v3',
+      'capture-protected': 'M12 4l7 3v5c0 4-3 6-7 8-4-2-7-4-7-8V7l7-3Zm-2 8 2 2 3-4',
+      'desktop-interaction': 'M7 9a5 5 0 1 1 10 0v6a5 5 0 1 1-10 0zm5-5v6',
+      document: 'M6 4h8l4 4v12H6V4Zm8 0v4h4m-9 4h6m-6 4h6',
+    }
 
     const settingsValue = (settings, key) => key.split('.').reduce((value, part) => value?.[part], settings)
     function displayValue(value, type) {
@@ -382,20 +504,22 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: cls('document') },
         h('div', { className: cls('list-row') },
-          h('div', null, h('strong', null, name),
-            draft ? hint(t('待保存修改 · ', 'Unsaved changes · ') + draft.name)
-              : !available && hint(t('文件未创建', 'File has not been created'))),
           actions(
             button(editing ? t('收起编辑', 'Close editor') : t('编辑', 'Edit'), toggleEdit, { disabled: loading || !canReplace || busy, pressed: editing }),
             button(loading ? t('正在打开…', 'Opening…') : preview === null ? t('预览', 'Preview') : t('收起预览', 'Close preview'),
               showPreview, { disabled: loading || !available, pressed: preview !== null }),
-            button(t('导入替换', 'Upload'), () => input.current?.click(), { disabled: !canReplace || busy }))),
+            button(t('导入替换', 'Upload'), () => input.current?.click(), { disabled: !canReplace || busy })),
+          draft ? hint(t('待保存修改 · ', 'Unsaved changes · ') + draft.name)
+            : !available && hint(t('文件未创建', 'File has not been created'))),
         h('input', { ref: input, type: 'file', hidden: true, accept: '.md,.markdown', onChange: async (event) => {
           const file = event.target.files?.[0]
           event.target.value = ''
           if (!file) return
           try {
-            if (!/\.(md|markdown)$/i.test(file.name) || file.size > 512 * 1024) throw new Error(t('请选择 512 KB 以内的 Markdown 文件。', 'Choose a Markdown file up to 512 KB.'))
+            const limit = fileKey === 'memory' ? 16 : 512
+            if (!/\.(md|markdown)$/i.test(file.name) || file.size > limit * 1024) {
+              throw new Error(t(`请选择 ${limit} KiB 以内的 Markdown 文件。`, `Choose a Markdown file up to ${limit} KiB.`))
+            }
             const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
             setEditing(false)
             onReplace({ name: file.name, text })
@@ -405,6 +529,7 @@ window.__ModuleLoader__.load({
         error && h('p', { className: cls('error'), role: 'alert' }, error),
         editing && h('textarea', {
           value: editText,
+          'aria-label': name,
           rows: 14,
           disabled: !canReplace || busy,
           style: { width: '100%', marginTop: '8px', fontFamily: 'monospace' },
@@ -418,25 +543,61 @@ window.__ModuleLoader__.load({
           preview || t('文件为空', 'This file is empty')))
     }
 
+    function SettingRow({ item, description, expanded, onExpand, toggle, children }) {
+      const id = P + 'setting-' + item.id
+      return h('div', { className: cls('setting-item'), 'data-expanded': expanded === true },
+        h('div', { className: cls('setting-row') },
+          h('button', { type: 'button', className: cls('setting-open'), onClick: onExpand,
+            'aria-expanded': expanded === true, 'aria-controls': id + '-detail',
+            'aria-labelledby': id + '-title', 'aria-describedby': id + '-description' },
+            h('span', { className: cls('setting-icon'), 'aria-hidden': 'true' },
+              h('svg', { width: 21, height: 21, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+                strokeWidth: 1.65, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                h('path', { d: settingIcons[item.id] || settingIcons.document }))),
+            h('span', null,
+              h('span', { id: id + '-title', className: cls('setting-title') }, item.label),
+              h('span', { id: id + '-description', className: cls('muted') }, description)),
+            h('span', { className: cls('setting-chevron'), 'aria-hidden': 'true' })),
+          item.toggle && h('span', { className: cls('switch') },
+            toggle({ 'aria-labelledby': id + '-title', 'aria-describedby': id + '-description' }))),
+        h('div', { id: id + '-detail', className: cls('setting-detail'), hidden: !expanded }, children))
+    }
+
     function Settings({ status, onSave, run, busy, drafts, setDrafts, selectedTarget, section, setSection, showDesktopRpa }) {
-      const [fileError, setFileError] = useState('')
-      const visibleGroups = showDesktopRpa ? groups : groups.filter((item) => !['sources', 'stickers'].includes(item.id))
+      const [expanded, setExpanded] = useState({})
+      const [validation, setValidation] = useState('')
+      const visible = (item) => (showDesktopRpa || !item.desktopOnly) && (!item.platform || item.platform === status.platform)
+      const visibleGroups = groups.filter(visible)
       const group = visibleGroups.find((item) => item.id === section) ?? visibleGroups[0]
-      const value = ({ key, type }) => drafts[key] ?? displayValue(settingsValue(status.settings, key), type)
-      const update = (key, next) => setDrafts((prev) => ({ ...prev, [key]: next }))
-      const changed = groups.flatMap((item) => item.fields).filter(({ key, type }) => Object.hasOwn(drafts, key)
+      const items = group.items.filter(visible)
+      const canEdit = status.canEdit && !busy
+      const rawValue = (key, type) => drafts[key] ?? displayValue(settingsValue(status.settings, key), type)
+      const update = (key, next) => {
+        setDrafts((prev) => ({ ...prev, [key]: next }))
+        setValidation('')
+      }
+      const changed = settingsFields.filter(({ key, type }) => Object.hasOwn(drafts, key)
         && JSON.stringify(parseValue(drafts[key], type)) !== JSON.stringify(settingsValue(status.settings, key)))
       const files = Object.entries(drafts).filter(([key]) => key.startsWith('documents.'))
       const hasChanges = Boolean(changed.length || files.length)
+      const captureProtected = Boolean(rawValue('captureProtected', 'boolean'))
+      const sourceLocked = (item) => captureProtected && (item.captureDependent || item.id === 'notifications')
+      const defaults = items.filter((item) => !sourceLocked(item)).flatMap((item) =>
+        item.items && !rawValue(item.toggle, 'boolean') ? itemFields({ ...item, items: [] }) : itemFields(item))
+
       const submit = (event) => {
         event.preventDefault()
-        if (!hasChanges || busy || !status.canEdit) return
+        if (!hasChanges || !canEdit) return
         const patch = {}
-        for (const { key, type, min, max } of changed) {
+        for (const { key, label, type, min, max } of changed) {
           const next = parseValue(drafts[key], type)
           if (['number', 'percent'].includes(type) && (drafts[key] === '' || !Number.isFinite(next)
             || (min != null && Number(drafts[key]) < min) || (max != null && Number(drafts[key]) > max))) {
-            setFileError(t('请检查设置值及其允许范围。', 'Check the setting values and their permitted ranges.'))
+            const invalidGroup = groups.find(({ items }) => items.some(({ fields }) => fields.some((item) => item.key === key)))
+            const invalidItem = invalidGroup.items.find(({ fields }) => fields.some((item) => item.key === key))
+            setSection(invalidGroup.id)
+            setExpanded((prev) => ({ ...prev, [invalidItem.id]: true }))
+            setValidation(t('请检查「' + label + '」的取值范围。', 'Check the allowed range for “' + label + '”.'))
             return
           }
           const [root, child] = key.split('.')
@@ -444,97 +605,75 @@ window.__ModuleLoader__.load({
           else patch[root] = next
         }
         if (files.length) patch.documents = Object.fromEntries(files.map(([key, file]) => [key.split('.')[1], file.text]))
-        setFileError('')
+        setValidation('')
         onSave(patch)
       }
 
-      function renderField(item, disabled = false) {
-        const { key, label, type, help } = item
+      function renderSwitch(key, label, disabled, props) {
+        return h(Switch, { label, disabled, checked: Boolean(rawValue(key, 'boolean')),
+          onChange: (checked) => update(key, checked), ...props })
+      }
+
+      function renderField({ key, label, type, help, wide, min, max, step }, disabled) {
         const id = P + key.replace('.', '-')
-        const props = { id, name: key, disabled, 'aria-describedby': help ? id + '-hint' : undefined,
-          onChange: (event) => update(key, type === 'boolean' ? event.target.checked : event.target.value) }
-        if (type === 'boolean') return h('div', { key, className: cls('field') },
-          h('label', { className: cls('switch') }, h('input', { ...props, checked: Boolean(value(item)), type: 'checkbox' }), label),
-          help && h('span', { id: id + '-hint', className: cls('muted') }, help))
+        const props = { id, name: key, disabled, 'aria-describedby': help ? id + '-hint' : undefined }
         const numeric = type === 'number' || type === 'percent'
-        return h('div', { key, className: cls('field') }, h('label', { htmlFor: id }, label),
-          type === 'list' ? h('textarea', { ...props, value: value(item), rows: 3 })
-            : type === 'select' ? h('select', { ...props, value: value(item) },
-              ...(item.options || []).map(([optVal, optLabel]) => h('option', { key: optVal, value: optVal }, optLabel)))
-              : h('input', { ...props, value: value(item), type: numeric ? 'number' : 'text',
-                min: item.min, max: item.max, step: item.step ?? (type === 'percent' ? 'any' : 1) }),
+        const inputProps = { ...props, value: rawValue(key, type), onChange: (event) => update(key, event.target.value) }
+        return h('div', { key, className: cls(wide ? 'field field-wide' : 'field') },
+          type === 'boolean'
+            ? h('span', { className: cls('switch') }, renderSwitch(key, label, disabled, props), label)
+            : h('label', { htmlFor: id }, label),
+          type === 'list' ? h('textarea', { ...inputProps, rows: 3 })
+            : type !== 'boolean' && h('input', { ...inputProps, type: numeric ? 'number' : 'text',
+              min, max, step: step ?? (type === 'percent' ? 'any' : 1) }),
           help && h('span', { id: id + '-hint', className: cls('muted') }, help))
       }
 
-      const sourceFields = group.id === 'sources' && h('div', { className: cls('stack') },
-        renderField(group.fields[0]),
-        h('div', { className: cls('setting-block') }, renderField(group.fields[1]),
-          h('details', null, h('summary', null, t('手动拖选坐标', 'Manual drag coordinates')),
-            hint(t('四项填 0 时自动定位，坐标以屏幕为基准。', 'Four zeros enable automatic placement. Coordinates are screen-relative.')),
-            h('div', { className: cls('fields') }, ...group.fields.slice(2, 6).map((item) => renderField(item, !value(group.fields[1])))))),
-        h('div', { className: cls('setting-block') }, renderField(group.fields[6]),
-          renderField(group.fields[7], !value(group.fields[6])),
-          renderField(group.fields[8], !value(group.fields[6]) || !value(group.fields[7]))),
-        h('div', { className: cls('setting-block') }, renderField(group.fields[9]), renderField(group.fields[10], !value(group.fields[9]))))
+      function renderDetail(item) {
+        if (group.id === 'persona') {
+          return h(PersonaFile, { fileKey: item.id, name: item.label, available: status.documents?.[item.id],
+            draft: drafts['documents.' + item.id], canReplace: status.canEdit, busy,
+            onReplace: (file) => update('documents.' + item.id, file) })
+        }
+        if (group.id === 'stickers') return h(Stickers, { status, run, busy, selectedTarget })
 
-      const personaFields = group.id === 'persona' && h('div', { className: cls('stack') },
-        h('button', { type: 'button', className: cls('workspace-link'), disabled: busy,
-          onClick: () => run('/workspace/open', {}),
-          title: t(status.platform === 'win32' ? '在资源管理器打开工作目录' : '在 Finder 打开工作目录',
-            status.platform === 'win32' ? 'Open the working directory in Explorer' : 'Open the working directory in Finder') }, status.agentDir),
-        ...[['agent', 'AGENT.md'], ['persona', 'PERSONA.md'], ['memory', 'MEMORY.md']].map(([key, name]) =>
-          h(PersonaFile, { key, fileKey: key, name, available: status.documents?.[key],
-            draft: drafts['documents.' + key], canReplace: status.canEdit, busy,
-            onReplace: (file) => update('documents.' + key, file) })))
+        const disabled = !canEdit || sourceLocked(item) || (item.toggle && !rawValue(item.toggle, 'boolean'))
+        return h(React.Fragment, null,
+          item.help && hint(item.help),
+          item.fields.length > 0 && h('div', { className: cls(item.id === 'send-delay' ? 'fields delay' : 'fields') },
+            ...item.fields.map((child) => renderField(child, Boolean(disabled || (child.requires && !rawValue(child.requires, 'boolean')))))),
+          item.items && rawValue(item.toggle, 'boolean') && h('div', { className: cls('setting-list') }, ...item.items.map(renderItem)))
+      }
 
-      const desktopReplyKeys = new Set(['atKeywords', 'proactiveReplyProbability', 'replyCooldownSeconds', 'mentionMergeSeconds'])
-      const replyFields = group.id === 'reply' && h('div', { className: cls('stack') },
-        h('div', { className: cls('fields') },
-          ...group.fields.filter((item) => !item.key.startsWith('replyDelay') && !item.key.startsWith('quietHours.')
-            && (showDesktopRpa || !desktopReplyKeys.has(item.key))).map((item) => renderField(item))),
-        h('fieldset', { className: cls('field-wide delay') },
-          h('legend', null, t('发送信息延时（秒）', 'Send delay (seconds)')),
-          h('div', { className: cls('fields') },
-            ...group.fields.filter((item) => item.key.startsWith('replyDelay')).map((item) => renderField(item)))),
-        h('div', { className: cls('setting-block') },
-          h('h4', null, t('免打扰时段', 'Quiet hours')),
-          hint(t('在设定的作息时段内暂停主动接话（仅影响非管理员聊天）。', 'Pause non-admin proactive replies during quiet hours.')),
-          renderField(group.fields.find((item) => item.key === 'quietHours.enabled')),
-          h('div', { className: cls('fields') },
-            ...group.fields.filter((item) => item.key.startsWith('quietHours.') && item.key !== 'quietHours.enabled')
-              .map((item) => renderField(item, !value(group.fields.find((f) => f.key === 'quietHours.enabled')))))))
-
-      const antiEnabled = group.fields.find((item) => item.key === 'antiDetection.enabled')
-      const advancedFields = group.id === 'advanced' && h('div', { className: cls('stack') },
-        h('div', { className: cls('fields') },
-          ...group.fields.filter((item) => !item.key.startsWith('antiDetection.') && item.key !== 'desktopRpaEnabled').map((item) => renderField(item))),
-        showDesktopRpa && h('div', { className: cls('setting-block') },
-          h('h4', null, t('防检测', 'Anti-detection')),
-          hint(t('模拟真人输入习惯与运动轨迹，降低微信客户端对自动化脚本的行为特征识别风险。',
-            'Simulate human typing, trajectories, and cadence to reduce WeChat client bot-detection risk.')),
-          renderField(antiEnabled),
-          h('div', { className: cls('fields') },
-            ...group.fields.filter((item) => item.key.startsWith('antiDetection.') && item.key !== 'antiDetection.enabled')
-              .map((item) => renderField(item, !value(antiEnabled))))),
-        h('div', { className: cls('setting-block') },
-          renderField(group.fields.find((item) => item.key === 'desktopRpaEnabled'))))
+      function renderItem(item) {
+        const locked = sourceLocked(item)
+        const description = locked ? item.description + (item.id === 'notifications'
+          ? t(' 防截屏模式下保持启用。', ' Required in capture-protected mode.')
+          : t(' 防截屏模式下暂停。', ' Paused in capture-protected mode.')) : item.description
+        return h(SettingRow, {
+          key: item.id, item, description, expanded: expanded[item.id],
+          toggle: (props) => renderSwitch(item.toggle, item.label, !canEdit || locked,
+            locked ? { ...props, checked: item.id === 'notifications' } : props),
+          onExpand: () => setExpanded((prev) => ({ ...prev, [item.id]: !prev[item.id] })),
+        }, Object.hasOwn(expanded, item.id) && renderDetail(item))
+      }
 
       return h('form', { className: cls('settings stack'), onSubmit: submit, noValidate: true },
-        h('div', { className: cls('toolbar save') }, title(t('机器人设置', 'Bot settings')),
-          actions(
-            button(t('默认值', 'Defaults'), () => setDrafts((prev) => ({ ...prev,
-              ...Object.fromEntries(group.fields.map(({ key, type }) => [key, displayValue(settingsValue(status.defaults, key), type)])) })),
-            { disabled: !group.fields.length || busy || !status.canEdit }),
-            button(t('取消', 'Cancel'), () => { setDrafts({}); setFileError('') }, { disabled: !Object.keys(drafts).length || busy }),
-            button(t('保存', 'Save'), undefined, { type: 'submit', tone: 'primary', disabled: !hasChanges || busy || !status.canEdit }))),
-        fileError && h('p', { role: 'alert', className: cls('error') }, fileError),
         h('div', { className: cls('settings-layout') },
           h('nav', { className: cls('settings-nav'), 'aria-label': t('设置分类', 'Settings categories') },
             ...visibleGroups.map((item) => button(item.label, () => setSection(item.id), { key: item.id, pressed: item.id === group.id }))),
-          h('div', { className: cls('stack') },
-            group.id !== 'stickers' && h('fieldset', { className: cls('card'), disabled: group.id !== 'persona' && (busy || !status.canEdit) },
-              title(group.label), sourceFields || personaFields || replyFields || advancedFields),
-            group.id === 'stickers' && h(Stickers, { status, run, busy, selectedTarget }))))
+          h('section', { className: cls('settings-content'), 'aria-label': group.label },
+            h('div', { className: cls('setting-list') }, ...items.map(renderItem)))),
+        h('div', { className: cls('toolbar save') },
+          validation ? h('p', { role: 'alert', className: cls('error') }, validation)
+            : hasChanges && h('p', { className: cls('muted'), role: 'status' }, t('有未保存的更改', 'Unsaved changes')),
+          actions(
+            defaults.length > 0 && button(t('本类默认值', 'Category defaults'), () => {
+              setDrafts((prev) => ({ ...prev, ...Object.fromEntries(defaults.map(({ key, type }) => [key, displayValue(settingsValue(status.defaults, key), type)])) }))
+              setValidation('')
+            }, { disabled: !canEdit }),
+            button(t('取消修改', 'Discard changes'), () => { setDrafts({}); setValidation('') }, { disabled: !Object.keys(drafts).length || busy }),
+            button(t('保存设置', 'Save settings'), undefined, { type: 'submit', tone: 'primary', disabled: !hasChanges || !canEdit }))))
     }
 
     function Stickers({ status, run, busy, selectedTarget }) {
@@ -570,7 +709,8 @@ window.__ModuleLoader__.load({
       const items = data?.stickers ?? []
       const targetObj = status.targets.find((item) => item.id === target)
       const targetCanSend = Boolean(targetObj && (targetObj.mode === 'clawbot' ? targetObj.ready : status.connected))
-      const canSyncFavorites = Boolean(targetObj && targetObj.mode !== 'clawbot' && status.connected)
+      const captureBlocked = Boolean(status.settings?.captureProtected || targetObj?.windowCaptureProtected)
+      const canSyncFavorites = Boolean(targetObj && targetObj.mode !== 'clawbot' && status.connected && !captureBlocked)
       const unlabeled = items.some((row) => row.available && !row.source)
       const normalize = (value) => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase()
       const tags = new Map()
@@ -583,17 +723,17 @@ window.__ModuleLoader__.load({
         && (!tag || row.tags.some((label) => normalize(label) === tag))
         && (!query.trim() || [...row.tags, row.description].some((value) => normalize(value).includes(normalize(query)))))
       const close = () => setConfirm(null)
-      return h('section', { className: cls('card stack') },
-        h('div', { className: cls('toolbar') }, title(t('微信收藏表情', 'WeChat favorites')),
-          actions(
+      return h('div', { className: cls('stack') },
+        actions(
             h('select', { 'aria-label': t('操作聊天', 'Chat for sticker operations'), value: target, onChange: (event) => { setTarget(event.target.value); close() } },
               h('option', { value: '' }, t('选择聊天', 'Choose a chat')),
               ...status.targets.map((chat) => h('option', { key: chat.id, value: chat.id }, chat.name))),
             button(t('获取全部收藏表情', 'Get all favorites'), () => runSticker('/stickers/sync', { targetId: target }, t('收藏已更新', 'Favorites updated')),
               { disabled: busy || !canSyncFavorites }),
             button(t('自动标注', 'Auto-label'), () => runSticker('/stickers/auto-label', {}, t('正在使用 DSH 标注', 'Labeling with DSH')),
-              { disabled: busy || !unlabeled || job?.state === 'running' }))),
+              { disabled: busy || !unlabeled || job?.state === 'running' })),
         error && h('p', { role: 'alert', className: cls('error') }, error),
+        targetObj?.mode !== 'clawbot' && captureBlocked && hint(t('当前截图不可用，无法采集微信收藏表情。', 'Screen capture is unavailable for this chat.')),
         job?.state === 'running' && h('p', { role: 'status' }, t('标注进度 ', 'Labeling ') + job.processed + ' / ' + job.total),
         job?.state === 'done' && hint(t('已更新标注 ', 'Updated labels ') + job.updated),
         job?.state === 'error' && h('p', { role: 'alert', className: cls('error') }, job.error),
@@ -652,6 +792,8 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [pending, setPending] = useState(null)
       const [filter, setFilter] = useState('')
+      const [workspaceFilter, setWorkspaceFilter] = useState('')
+      const [modeFilter, setModeFilter] = useState('')
       const load = async (signal) => {
         try { setData(await request('/sessions', { signal })); setError('') }
         catch (failure) { if (!signal?.aborted) setError(failure.message) }
@@ -669,7 +811,9 @@ window.__ModuleLoader__.load({
         await load()
       }
       const names = [...new Set(data?.sessions.map((row) => row.targetName).filter(Boolean))]
-      const rows = (data?.sessions ?? []).filter((row) => !filter || (row.targetName || 'unassigned') === filter)
+      const paths = [...new Set(data?.sessions.map((row) => row.workspacePath).filter(Boolean))]
+      const rows = (data?.sessions ?? []).filter((row) => (!filter || (row.targetName || 'unassigned') === filter)
+        && (!workspaceFilter || row.workspacePath === workspaceFilter) && (!modeFilter || row.adminMode === modeFilter))
       const stages = { preparing: t('准备失败', 'Preparation failed'), waiting: t('待退出后删除', 'Pending application exit'),
         purged: t('已清理，待核对', 'Purged, awaiting verification'), verified: t('已彻底删除', 'Permanently deleted') }
       return h('section', { className: cls('card stack') },
@@ -679,13 +823,29 @@ window.__ModuleLoader__.load({
               h('option', { value: '' }, t('全部聊天', 'All chats')),
               ...names.map((name) => h('option', { key: name, value: name }, name)),
               h('option', { value: 'unassigned' }, t('未关联聊天', 'Unassigned chat'))),
+            paths.length > 1 && h('select', { 'aria-label': t('按工作区筛选', 'Filter by workspace'), value: workspaceFilter,
+              onChange: (event) => setWorkspaceFilter(event.target.value) },
+            h('option', { value: '' }, t('全部工作区', 'All workspaces')),
+            ...paths.map((path) => h('option', { key: path, value: path }, path))),
+            data?.sessions.some((row) => row.adminMode) && h('select', { 'aria-label': t('按会话模式筛选', 'Filter by mode'), value: modeFilter,
+              onChange: (event) => setModeFilter(event.target.value) },
+            h('option', { value: '' }, t('全部会话模式', 'All session modes')),
+            h('option', { value: 'assistant' }, t('个人助理', 'Personal assistant')),
+            h('option', { value: 'developer' }, t('开发者直连', 'Developer direct')),
+            h('option', { value: 'task' }, t('后台任务', 'Background task'))),
             button(t('刷新', 'Refresh'), () => load(), { disabled: busy }))),
         error && h('p', { role: 'alert', className: cls('error') }, error),
         data && !rows.length && hint(t('暂无会话记录', 'No session records')),
         h('div', { className: cls('list') }, ...rows.map((row) => h('div', { key: row.sessionId, className: cls('list-row') },
           h('div', null, h('strong', null, row.targetName || t('未关联聊天', 'Unassigned chat')),
             hint((row.createdAt ? new Date(row.createdAt).toLocaleString() : row.sessionId) + ' · ' +
-              (row.archived ? t('已归档', 'Archived') : t('未归档', 'Active')))),
+              (row.archived ? t('已归档', 'Archived') : t('未归档', 'Active'))),
+            row.adminMode && hint(({
+              assistant: t('个人助理', 'Personal assistant'),
+              developer: t('开发者直连', 'Developer direct'),
+              task: t('后台任务', 'Background task'),
+            }[row.adminMode] || row.adminMode)
+              + ' · ' + row.workspacePath)),
           pending === row.sessionId ? actions(hint(t('退出 DSH 后将永久删除这段会话。', 'This session will be permanently deleted after DSH exits.')),
             button(t('取消', 'Cancel'), () => setPending(null), { disabled: busy }),
             button(t('确认删除', 'Confirm deletion'), () => change('delete', row.sessionId), { tone: 'danger', disabled: busy }))
@@ -709,6 +869,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const qrMetaRef = useRef({ label: '', role: 'chat', workspacePath: '', targetIndex: null })
       const rows = draft ?? status.targets
+      const targetCount = rows.length + Math.max(0, (status.configuredTargetCount ?? status.targets.length) - status.targets.length)
       const serializeTargets = (list) => list.map(({ name: itemName, mode: itemMode, accountId, userId, role, workspacePath }) =>
         itemMode === 'clawbot'
           ? { name: itemName, mode: 'clawbot', accountId, role: role || 'chat', ...(workspacePath ? { workspacePath } : {}), ...(userId ? { userId } : {}) }
@@ -818,7 +979,7 @@ window.__ModuleLoader__.load({
         : row.mode === 'private' ? t('私聊', 'Private') : t('群聊', 'Group')
 
       return h('section', { className: cls('card chat-config stack') },
-        h('div', { className: cls('toolbar') }, title(t('聊天配置', 'Chat targets')), hint(rows.length + ' / 10')),
+        h('div', { className: cls('toolbar') }, title(t('聊天配置', 'Chat targets')), hint(targetCount + ' / 10')),
         !rows.length && hint(t('点击下方「扫码添加官方私聊」绑定微信对话', 'Click "Scan QR for ClawBot" below to bind a WeChat chat')),
         h('datalist', { id: P + 'workspaces' }, ...(status.workspaces || []).map((w) => h('option', { key: w.id, value: w.path }, w.title))),
         h('div', { className: cls('list') }, ...rows.map((row, index) => {
@@ -827,13 +988,14 @@ window.__ModuleLoader__.load({
           const readyLabel = isClawbot
             ? (live?.tokenStale ? t('凭证过期', 'Token expired') : live?.ready ? t('就绪', 'Ready') : t('未就绪', 'Not ready'))
             : (live?.ready ? t('就绪', 'Ready') : t('未就绪', 'Not ready'))
-          return h('div', { className: cls('list-row'), key: row.id ?? index },
+          return h('div', { className: cls('list-row target-row'), key: row.id ?? index },
             row.editing ? actions(
               h('input', { 'aria-label': t('聊天名称', 'Chat name'), value: row.name, onChange: (event) => edit(index, { name: event.target.value }) }),
               isClawbot
                 ? actions(
-                  h('label', { className: cls('switch') },
-                    h('input', { type: 'checkbox', checked: row.role === 'admin', onChange: (event) => edit(index, { role: event.target.checked ? 'admin' : 'chat' }) }),
+                  h('span', { className: cls('switch') },
+                    h(Switch, { label: t('设为管理员', 'Set as admin'), checked: row.role === 'admin',
+                      disabled: busy || !status.canEdit, onChange: (checked) => edit(index, { role: checked ? 'admin' : 'chat' }) }),
                     t('设为管理员（远程遥控）', 'Admin remote')),
                   row.role === 'admin' && h('input', {
                     list: P + 'workspaces',
@@ -862,7 +1024,7 @@ window.__ModuleLoader__.load({
           showDesktopRpa && modeSelect(mode, setMode),
           showDesktopRpa && button(t('添加', 'Add'), () => add([name.trim()]), { disabled: !name.trim() || rows.length >= 10 || busy || !status.canEdit }),
           showDesktopRpa && button(finding ? t('查找中…', 'Searching…') : t('查找微信聊天', 'Find WeChat chats'), find, { disabled: finding || busy || rows.length >= 10 || !status.canEdit }),
-          button(t('扫码添加官方私聊', 'Scan QR for ClawBot'), () => startQr(null), { disabled: Boolean(qr && !qr.done) || rows.length >= 10 || busy || !status.canEdit, tone: 'primary' })),
+          button(t('扫码添加官方私聊', 'Scan QR for ClawBot'), () => startQr(null), { disabled: Boolean(qr && !qr.done) || targetCount >= 10 || busy || !status.canEdit, tone: 'primary' })),
         draft && actions(button(t('取消', 'Cancel'), () => { setDraft(null); setError('') }, { disabled: busy }),
           button(t('保存聊天', 'Save chats'), async () => {
             const result = await run('/settings', { targets: serializeTargets(rows) }, t('聊天配置已保存', 'Chat targets saved'))
@@ -887,12 +1049,13 @@ window.__ModuleLoader__.load({
                 },
               })),
             h('div', { className: cls('field') },
-              h('label', { className: cls('switch') },
-                h('input', {
-                  type: 'checkbox',
+              h('span', { className: cls('switch') },
+                h(Switch, {
+                  label: t('绑定为管理员', 'Bind as admin'),
                   checked: qr.role === 'admin',
-                  onChange: (event) => {
-                    const nextRole = event.target.checked ? 'admin' : 'chat'
+                  disabled: busy || !status.canEdit,
+                  onChange: (checked) => {
+                    const nextRole = checked ? 'admin' : 'chat'
                     qrMetaRef.current.role = nextRole
                     setQr((prev) => (prev ? { ...prev, role: nextRole } : prev))
                   },
@@ -921,51 +1084,52 @@ window.__ModuleLoader__.load({
         error && h('p', { className: cls('error'), role: 'alert' }, error))
     }
 
+    function DirectConnection({ targets }) {
+      const ready = targets.filter((chat) => chat.ready).length
+      const stale = targets.filter((chat) => chat.tokenStale).length
+      const connected = targets.length > 0 && ready === targets.length
+      const state = !targets.length ? t('待扫码绑定', 'Awaiting setup')
+        : connected ? t('已就绪', 'Ready') : stale ? t('需要重新扫码', 'QR sign-in required') : t('待就绪', 'Not ready')
+      const metrics = [[t('已绑定', 'Linked'), targets.length], [t('已就绪', 'Ready'), ready], [t('待重绑', 'Needs relinking'), stale]]
+      return h('section', { className: cls('card overview-card') },
+        h('div', { className: cls('toolbar overview-title') }, title(t('私聊连接', 'Private chat connection')),
+          h('span', { className: cls('status'), 'data-ready': String(connected) }, state)),
+        h('dl', { className: cls('metrics') }, ...metrics.map(([label, value]) =>
+          h('div', { key: label }, h('dt', null, label), h('dd', null, value)))),
+        (!targets.length || stale > 0) && hint(!targets.length
+          ? t('在下方聊天配置扫码绑定微信。', 'Scan a QR code in Chat targets to link WeChat.')
+          : t('可在下方聊天配置重新扫码。', 'Rescan the QR code for the affected chat below.')))
+    }
+
     function Overview({ status, busy, run, selected, select, showDesktopRpa }) {
       const target = status.targets.find((item) => item.id === selected)
         ?? status.targets.find((item) => item.ready) ?? status.targets[0]
       const totals = [[t('今日收到', 'Received today'), status.totals.received],
         [t('发送提交', 'Submitted'), status.totals.submitted], [t('发送失败', 'Failed'), status.totals.failed]]
-      const adminTarget = status.targets.find((item) => item.mode === 'clawbot' && item.role === 'admin')
+      const recentTitle = t('最近发言', 'Recent sends')
       return h('div', { className: cls('grid') },
-        h('section', { className: cls('card stack') },
-          title(t('运行概况', 'Activity overview')),
+        h('section', { className: cls('card overview-card') },
+          h('div', { className: cls('overview-title') }, title(t('运行概况', 'Activity overview'))),
           h('dl', { className: cls('metrics') }, ...totals.map(([label, value]) =>
             h('div', { key: label }, h('dt', null, label), h('dd', null, value)))),
-          h('h4', null, t('最近发言', 'Recent sends')),
-          !status.recentSends.length && hint(t('暂无发送记录', 'No recent sends')),
-          ...status.recentSends.map((row, index) => h('div', { key: row.at + '-' + index, className: cls('send-item') },
-            h('div', { className: cls('toolbar') }, h('strong', null, row.targetName),
-              h('time', { dateTime: new Date(row.at).toISOString() }, new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))),
-            row.thumbnail && h('img', { src: row.thumbnail, alt: row.content }),
-            h('p', null, row.content)))),
-        showDesktopRpa
-          ? h(Preview, {
+          h('section', { className: cls('recent-sends') },
+            h('h4', null, recentTitle),
+            h('div', { className: cls('recent-scroll'), role: 'region', 'aria-label': recentTitle,
+              tabIndex: status.recentSends.length ? 0 : undefined },
+              !status.recentSends.length && hint(t('暂无发送记录', 'No recent sends')),
+              ...status.recentSends.map((row, index) => h('div', { key: row.at + '-' + index, className: cls('send-item') },
+                h('div', { className: cls('toolbar') }, h('strong', null, row.targetName),
+                  h('time', { dateTime: new Date(row.at).toISOString() }, new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))),
+                row.thumbnail && h('img', { src: row.thumbnail, alt: row.content }),
+                h('p', null, row.content)))))),
+        showDesktopRpa ? h(Preview, {
             key: (target?.id ?? 'main') + ':' + status.connected,
             connected: status.connected,
             target,
             captureProtected: Boolean(status.settings?.captureProtected ?? status.captureProtected),
-            windowCaptureProtected: status.windowCaptureProtected === true,
-            canEdit: status.canEdit,
+            windowCaptureProtected: target ? target.windowCaptureProtected === true : status.windowCaptureProtected === true,
             busy,
-            onToggleCaptureProtected: (next) => run('/settings', { captureProtected: next },
-              next ? t('已开启防截屏模式', 'Capture-protected mode enabled') : t('已关闭防截屏模式', 'Capture-protected mode disabled')),
-          })
-          : h('section', { className: cls('card stack') },
-            title(t('官方私聊通道与远程控制', 'ClawBot channel & remote')),
-            hint(t('采用微信官方 iLink Bot 协议，纯后台长轮询直连收发，支持文本、高清原图、语音转文字与双向文件传输。',
-              'Powered by the official WeChat iLink Bot protocol with zero desktop client dependency.')),
-            adminTarget && h('dl', { className: cls('detail') },
-              h('dt', null, t('管理员模式', 'Admin mode')),
-              h('dd', null, adminTarget.devMode ? t('开发者直连 Harness', 'Developer direct') : t('个人助理 Agent', 'Personal assistant')),
-              h('dt', null, t('当前工作区', 'Workspace')),
-              h('dd', null, adminTarget.workspacePath || status.agentDir),
-              h('dt', null, t('24h 主动窗口', '24h active window')),
-              h('dd', null, adminTarget.windowActive
-                ? t(`有效（剩余 ${adminTarget.windowRemainingMinutes ?? 0} 分钟）`, `Active (${adminTarget.windowRemainingMinutes ?? 0} min left)`)
-                : t('请在手机微信发送任意消息激活', 'Send a WeChat message to activate'))),
-            hint(t('手机微信常用指令：/status · /ws · /new · /compact · /stop · /schedules · /dev · /help',
-              'WeChat commands: /status · /ws · /new · /compact · /stop · /schedules · /dev · /help'))),
+          }) : h(DirectConnection, { targets: status.targets }),
         h(Targets, { status, selected: target?.id, select, run, busy, showDesktopRpa }))
     }
 
@@ -1039,7 +1203,7 @@ window.__ModuleLoader__.load({
       }
       const busy = Boolean(operation)
       const running = status?.detector?.running
-      const showDesktopRpa = Boolean(status?.settings?.desktopRpaEnabled || status?.targets?.some((item) => item.mode !== 'clawbot'))
+      const showDesktopRpa = status?.settings?.desktopRpaEnabled === true
       const statusLabel = status
         ? running ? t('运行中', 'Running') : t('已停止', 'Stopped')
         : loading ? t('连接中', 'Connecting') : t('状态不可用', 'Status unavailable')
@@ -1056,9 +1220,9 @@ window.__ModuleLoader__.load({
             h('span', { className: cls('status'), 'data-running': String(Boolean(running)) }, statusLabel)),
           actions(
             button(t('刷新状态', 'Refresh status'), () => { setError(''); refresh() }, { disabled: loading || busy }),
-            running && showDesktopRpa && button(t('立即巡检', 'Scan now'),
+            running && showDesktopRpa && !status.settings.captureProtected && button(t('立即巡检', 'Scan now'),
               () => run('/detector', { action: 'scan' }, t('巡检完成', 'Scan complete')),
-              { disabled: busy || status.settings.ocrEnabled === false || (status.settings.captureProtected && status.platform !== 'win32') }),
+              { disabled: busy || status.settings.ocrEnabled === false }),
             status && button(
               running ? t('停止', 'Stop') : t('启动', 'Start'),
               () => run('/detector', { action: running ? 'stop' : 'start' },
@@ -1069,6 +1233,7 @@ window.__ModuleLoader__.load({
             key: value, type: 'button', 'aria-pressed': tab === value, onClick: () => setTab(value),
           }, label))),
         error && h('div', { className: cls('banner error'), role: 'alert' }, error),
+        !error && !running && status?.settings?.autoStart && status.autoStartError && hint(status.autoStartError),
         notice && h('div', { className: cls('banner'), role: 'status' }, notice),
         status && tab === 'overview' && h(Overview, { status, busy, run, selected: selectedTarget, select: setSelectedTarget, showDesktopRpa }),
         status && tab === 'settings' && h(Settings, { status, onSave: save, run, busy, drafts, setDrafts, selectedTarget, section: settingsSection, setSection: setSettingsSection, showDesktopRpa }),
