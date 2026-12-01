@@ -411,6 +411,8 @@ test('multi-chat batch send guard, shared quota, and AI sticker labeling', { tim
   t.mock.method(DetectorService.prototype, 'stop', async () => ({}))
   t.mock.method(MacOSWeChatClient.prototype, 'isRunning', async () => true)
   t.mock.method(MacOSWeChatClient.prototype, 'targetReadiness', async (targets) => ({ [targets[0].id]: true }))
+  t.mock.method(MacOSWeChatClient.prototype, 'targetCaptureProtection', async () => ({}))
+  t.mock.method(MacOSWeChatClient.prototype, 'hasCaptureProtectedWindow', async () => false)
   const sends = []
   const sentImages = []
   t.mock.method(MacOSWeChatClient.prototype, 'send', async function (text, options) {
@@ -1365,7 +1367,12 @@ test('desktop empty-@ 3.5s debounce merges follow-up content into a single wake 
     await sleep(60)
     assert.equal(harness.prompts.length, 0)
     detector.enqueue([{ groupName: '水群', sender: '老王', content: '扎啤走起', isAtMe: false }], 'notification')
-    const p = await wake
+    // The plugin's debounce timer deliberately allows the host process to exit.
+    // Keep the test host alive while it waits for that timer to deliver the turn.
+    let deadline
+    const p = await Promise.race([wake, new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('Timed out waiting for the merged mention')), 3000)
+    })]).finally(() => clearTimeout(deadline))
     assert.match(p.content[0].text, /通知未提供正文[\s\S]*扎啤走起/)
   } finally {
     await harness.request('/detector', { action: 'stop' })

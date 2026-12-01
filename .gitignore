@@ -2,6 +2,11 @@ node_modules/
 package-lock.json
 .DS_Store
 *.log
+*.tmp
+coverage/
+.nyc_output/
+.env
+.env.*
 .legacy-backup/
 
 # 运行时数据不进版本库：人设、记忆、会话
