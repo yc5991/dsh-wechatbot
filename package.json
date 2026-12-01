@@ -22,6 +22,7 @@
     "cordis.patch.yml",
     "locale",
     "docs",
+    "scripts/doctor.ps1",
     "icon.svg"
   ],
   "keywords": [

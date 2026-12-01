@@ -12,8 +12,19 @@ try {
 } catch { $checks['UI Automation'] = 'Open WeChat and run both programs at the same privilege level.' }
 try {
     # The Windows Runtime projection used by the plugin lives in Windows PowerShell.
-    $count = & powershell.exe -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]::AvailableRecognizerLanguages.Count'
-    if ($LASTEXITCODE -ne 0 -or [int]$count -lt 1) { throw 'Unavailable' }
+    $probe = {
+        $ErrorActionPreference = 'Stop'
+        [Windows.Globalization.Language, Windows.Globalization, ContentType=WindowsRuntime] | Out-Null
+        [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null
+        foreach ($tag in @('zh-Hans-CN', 'zh-CN', 'en-US')) {
+            $language = New-Object Windows.Globalization.Language($tag)
+            if ([Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($language)) { exit 0 }
+        }
+        if ([Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()) { exit 0 }
+        exit 1
+    }
+    & powershell.exe -NoProfile -NonInteractive -Command $probe.ToString()
+    if ($LASTEXITCODE -ne 0) { throw 'Unavailable' }
     $checks['Windows OCR'] = 'OK'
 } catch { $checks['Windows OCR'] = 'Could not query an OCR language. Check Windows OCR support and language settings.' }
 try {
