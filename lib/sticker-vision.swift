@@ -280,6 +280,9 @@ let args = Array(CommandLine.arguments.dropFirst())
 guard let mode = args.first else { exit(2) }
 if mode == "permission" {
     result(["screenRecording": CGPreflightScreenCaptureAccess()])
+} else if mode == "sticker-cursor" {
+    guard let point = CGEvent(source: nil)?.location else { exit(2) }
+    result(["x": point.x, "y": point.y])
 } else if mode == "fingerprints" {
     guard args.count == 2, let data = try? Data(contentsOf: URL(fileURLWithPath: args[1])),
           let images = try? JSONDecoder().decode([String: String].self, from: data) else { exit(2) }

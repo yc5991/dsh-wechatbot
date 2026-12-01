@@ -21,7 +21,7 @@ import { TaskArtifacts } from '../lib/task-artifacts.js'
 import { ScheduleStore } from '../lib/schedules.js'
 import { NativeStickerPicker } from '../lib/native-picker.js'
 import { StickerLibrary, parseStickerLabels } from '../lib/stickers.js'
-import { encryptAesEcb, IlinkBridge } from '../lib/ilink.js'
+import { encryptAesEcb, IlinkBridge, IlinkStore } from '../lib/ilink.js'
 
 function withTempHome(t, prefix = 'dsh-wb-') {
   const home = mkdtempSync(join(tmpdir(), prefix))
@@ -155,7 +155,7 @@ test('targets config migration, memory per-chat scoping, and sticker catalog ded
   assert.ok(Buffer.byteLength(readFileSync(memory.chatPath(first.id))) <= 16 * 1024)
   assert.ok([...memory.contextForPrompt(first.id, '导入项目')].length <= 1200)
 
-  // Legacy sticker migration, manual-over-AI priority, and picker pagination
+  // Legacy sticker migration and manual-over-AI priority.
   const legacyPath = join(dir, 'native-stickers.json')
   const catalogPath = join(dir, 'stickers', 'catalog.json')
   const imgA = Buffer.from('one image').toString('base64')
@@ -179,21 +179,14 @@ test('targets config migration, memory per-chat scoping, and sticker catalog ded
   lib.synchronize({ items: [{ image: imgA }, { image: distinct.image }], complete: true })
   assert.deepEqual(lib.load().items.map((i) => i.id), [distinct.id])
 
-  const picker = new NativeStickerPicker({})
-  const row = (y, names) => names.map((n, i) => ({ image: Buffer.from(n).toString('base64'), x: 57 + 88 * i, y }))
-  const pages = [
-    [...row(73, ['a', 'b']), ...row(161, ['c', 'd'])],
-    [...row(50, ['clip1', 'clip2']), ...row(124, ['c', 'd']), ...row(212, ['e', 'f'])],
-    [...row(50, ['clip1', 'clip2']), ...row(124, ['c', 'd']), ...row(212, ['e', 'f'])],
-  ]
-  t.mock.method(picker, 'open', async () => ({ path: '', frame: {}, heart: {} }))
-  t.mock.method(picker, 'snapshot', async () => {})
-  t.mock.method(picker, 'scroll', async () => {})
-  t.mock.method(picker, 'act', async () => {})
-  t.mock.method(picker, 'helper', async () => ({ cells: pages.shift() }))
-  const collected = await picker.collect()
-  assert.equal(collected.complete, true)
-  assert.deepEqual(collected.items.map((i) => Buffer.from(i.image, 'base64').toString()), ['a', 'b', 'c', 'd', 'e', 'f'])
+  const layout = { width: 600, height: 750, toolbar: { x: 35, y: 705 },
+    favorites: { x: 140, y: 665 }, first: { x: 63, y: 279 } }
+  assert.throws(() => lib.calibrate(layout, [distinct.id, distinct.id]), /只能绑定一个格子/)
+  lib.calibrate(layout, [null, distinct.id])
+  const [newTile, saved] = lib.load().items
+  assert.equal(newTile.image, null)
+  assert.deepEqual(saved.position, { x: 151, y: 279 })
+  assert.equal(saved.description, '另一张')
 })
 
 test('desktop switch preserves iLink and capture-protected mode uses notifications only', async (t) => {
@@ -272,6 +265,103 @@ test('desktop switch preserves iLink and capture-protected mode uses notificatio
   }
 })
 
+test('conversation memory previews only bot sessions and resets backed-up plugin data', async (t) => {
+  const home = withTempHome(t, 'dsh-memory-panel-')
+  const root = join(home, '.dsh', 'dsh-wechatbot')
+  const agentDir = join(root, 'agent')
+  const target = { name: '测试私聊', mode: 'clawbot', role: 'admin', accountId: 'old-test', userId: 'test-peer' }
+  const [chat] = configuredTargets({ targets: [target] })
+  const store = new IlinkStore(root)
+  store.saveAccount({ accountId: target.accountId, userId: target.userId, token: 'test-token' })
+  const harness = createHarness({ agentDir, targets: [target], desktopRpaEnabled: false }, { controllerOverrides: {
+    async events() { return { records: [
+      { event: { seq: 1, type: 'user/message', data: { source: { kind: 'runtime' }, content: [{ type: 'text', text: 'internal' }] } } },
+      { event: { seq: 2, type: 'user/message', data: { source: { rpcId: 'test' }, content: [{ type: 'text', text: '# 记忆\n\nprivate\n\n---\n\n# 收到的消息\n\n展示这句' }] } } },
+      { event: { seq: 3, type: 'assistant/message', data: { content: [{ type: 'text', text: '已收到' }] } } },
+    ], hasMore: false } },
+  } })
+  try {
+    const runtimeWorkspace = (await harness.request('/status')).data.workspacePath
+    const botWorkspace = harness.registry.resolveByPath(runtimeWorkspace)
+    botWorkspace.sessionIds.push('test-conversation')
+    harness.workspace.sessionIds.push('unrelated-conversation')
+    const routesPath = join(root, 'data', 'sessions', 'targets.json')
+    mkdirSync(join(root, 'data', 'sessions'), { recursive: true })
+    writeFileSync(routesPath, JSON.stringify({ 'test-conversation': { targetName: chat.name, targetId: chat.id, workspacePath: runtimeWorkspace } }))
+    const memory = new MemoryStore({ agentDir, dataDir: join(root, 'data') })
+    memory.add(chat.id, 'agreements', '本聊天约定')
+    memory.add(chat.id, 'main', '总记忆示例')
+    assert.deepEqual((await harness.request('/sessions')).data.chats, [{ id: chat.id, name: chat.name }])
+    const preview = (await harness.request('/sessions/content?sessionId=test-conversation')).data
+    assert.deepEqual(preview.messages.map((message) => message.text), ['展示这句', '已收到'])
+    assert.equal((await harness.request('/sessions/content?sessionId=unrelated-conversation')).status, 400)
+    assert.match((await harness.request('/sessions/memory?chatId=' + chat.id)).data.text, /本聊天约定/)
+    assert.equal((await harness.request('/sessions/memory', { chatId: chat.id, confirm: true })).data.ok, true)
+    assert.doesNotMatch(memory.chatDocument(chat.id), /本聊天约定/)
+    assert.match(readFileSync(join(agentDir, 'MEMORY.md'), 'utf8'), /总记忆示例/)
+    memory.add(chat.id, 'agreements', '重绑需要保留')
+
+    await harness.request('/settings', { targets: [{ ...target, workspacePath: runtimeWorkspace }] })
+    store.saveAccount({ accountId: 'new-test', userId: target.userId, token: 'test-token-rotated' })
+    assert.equal((await harness.request('/settings', { targets: [{ ...target, accountId: 'new-test', name: '改名后的私聊' }] })).data.ok, true)
+    const [rebound] = (await harness.request('/status')).data.targets
+    assert.equal(rebound.id, chat.id)
+    assert.equal(rebound.configuredWorkspacePath, runtimeWorkspace)
+    assert.match((await harness.request('/sessions/memory?chatId=' + chat.id)).data.text, /重绑需要保留/)
+
+    writeFileSync(join(runtimeWorkspace, 'keep.txt'), 'work')
+    assert.equal((await harness.request('/data/reset', {})).status, 400)
+    const reset = (await harness.request('/data/reset', { confirm: true })).data
+    assert.equal(reset.ok, true)
+    const backup = join(root, 'reset-backups', reset.backupId)
+    assert.ok(existsSync(join(backup, 'ilink', 'accounts.json')))
+    assert.match(readFileSync(join(backup, 'MEMORY.md'), 'utf8'), /总记忆示例/)
+    assert.deepEqual((await harness.request('/status')).data.targets, [])
+    assert.deepEqual((await harness.request('/sessions')).data.sessions, [])
+    assert.deepEqual(harness.registry.archivedSessionIds, ['test-conversation'])
+    assert.equal(readFileSync(join(runtimeWorkspace, 'keep.txt'), 'utf8'), 'work')
+    assert.ok(existsSync(join(agentDir, 'AGENT.md')))
+  } finally { harness.disposeAll() }
+})
+
+test('iLink retries a failed handoff before advancing its cursor and persists queue receipts', async (t) => {
+  const home = withTempHome(t, 'dsh-cursor-')
+  const signal = new AbortController()
+  const cursors = []
+  const persisted = []
+  let attempts = 0
+  const bridge = new IlinkBridge({
+    store: { getSyncBuf: () => 'old', saveSyncBuf: (_id, cursor) => persisted.push(cursor) },
+    fetchImpl: async (url, init) => {
+      if (!String(url).includes('getupdates')) return Response.json({ ret: 0 })
+      cursors.push(JSON.parse(init.body).get_updates_buf)
+      if (cursors.length < 3) return Response.json({ ret: 0, get_updates_buf: 'next', msgs: [{ message_id: 1 }] })
+      signal.abort()
+      return Response.json({ ret: 0, msgs: [] })
+    },
+    sleepImpl: async () => {},
+  })
+  bridge.normalizeInboundMessage = async () => ({ content: 'hello' })
+  await bridge.runAccountLoop({ account: { accountId: 'test', token: 'fixture' }, accountTargets: [{}], abortController: signal,
+    onMessages: async () => { if (++attempts === 1) throw new Error('Local handoff failed') } })
+  assert.deepEqual(cursors, ['old', 'old', 'next'])
+  assert.deepEqual(persisted, ['next'])
+
+  const target = { id: '123', name: 'mock', mode: 'clawbot' }
+  const options = { stateDir: join(home, 'queue'), targets: [target] }
+  const message = { targetId: target.id, groupName: target.name, messageId: '1', content: 'image', inboundImages: [{ data: 'fixture' }] }
+  const initial = new DetectorService(options)
+  assert.equal(initial.enqueue([message], 'ilink'), 1)
+  const reopened = new DetectorService(options)
+  assert.deepEqual(reopened.queue[0].inboundImages, message.inboundImages)
+  assert.equal(reopened.hasPrivateMessage(target.id, '1'), true)
+  reopened.drain()
+  const consumed = new DetectorService(options)
+  assert.equal(consumed.hasPrivateMessage(target.id, '1'), true)
+  assert.equal(consumed.hasPrivateMessage('other-chat', '1'), false)
+  assert.equal(consumed.enqueue([message], 'ilink'), 0)
+})
+
 test('auto-start waits for the next load and starts ready private channels independently of desktop WeChat', async (t) => {
   const home = withTempHome(t, 'dsh-startup-')
   t.mock.property(process, 'platform', 'darwin')
@@ -321,9 +411,6 @@ test('multi-chat batch send guard, shared quota, and AI sticker labeling', { tim
   t.mock.method(DetectorService.prototype, 'stop', async () => ({}))
   t.mock.method(MacOSWeChatClient.prototype, 'isRunning', async () => true)
   t.mock.method(MacOSWeChatClient.prototype, 'targetReadiness', async (targets) => ({ [targets[0].id]: true }))
-  t.mock.method(MacOSWeChatClient.prototype, 'collectStickers', async () => ({
-    complete: true, items: [{ image: 'aW1hZ2U=', signature: Array(300).fill(100) }],
-  }))
   const sends = []
   const sentImages = []
   t.mock.method(MacOSWeChatClient.prototype, 'send', async function (text, options) {
@@ -401,6 +488,11 @@ test('multi-chat batch send guard, shared quota, and AI sticker labeling', { tim
     const mention = { text: '第一条', mentions: ['测试成员', '测试成员'] }
     assert.match((await harness.callTool('wechat_send', { messages: [mention] }, a)).error, /已开启/)
     assert.equal((await harness.request('/settings', { groupMentionsEnabled: true })).data.ok, true)
+    const registered = (await harness.request('/status')).data.targets
+    assert.equal((await harness.request('/settings', { targets: registered.map((row) => ({
+      name: row.name, mode: row.mode, displayName: row.mode === 'group' ? '群聊别名' : '',
+    })) })).data.ok, true)
+    assert.equal((await harness.request('/status')).data.targets[0].displayName, '群聊别名')
     assert.match((await harness.callTool('wechat_send', { messages: [mention] }, b)).error, /桌面群聊/)
     assert.match((await harness.callTool('wechat_send', { messages: [{ text: '提醒', mentions: ['所有人'] }] }, a)).error, /个人群昵称/)
     const batch = await harness.callTool('wechat_send', { messages: [mention, '切窗失败'] }, a)
@@ -413,7 +505,14 @@ test('multi-chat batch send guard, shared quota, and AI sticker labeling', { tim
     assert.equal(new QuotaTracker(join(home, '.dsh', 'dsh-wechatbot', 'data', 'quota.json'), 3).remaining, 0)
 
     const status = (await harness.request('/status')).data
-    await harness.request('/stickers/sync', { targetId: status.targets[0].id })
+    const library = new StickerLibrary(join(home, '.dsh', 'dsh-wechatbot', 'data', 'stickers', 'catalog.json'))
+    const [existing] = library.synchronize({ complete: true, items: [{ image: 'aW1hZ2U=' }] }).items
+    const layout = { width: 600, height: 750, toolbar: { x: 35, y: 705 },
+      favorites: { x: 140, y: 665 }, first: { x: 63, y: 279 } }
+    assert.equal((await harness.request('/settings', { captureProtected: true })).data.ok, true)
+    const calibration = await harness.request('/stickers/calibrate', { targetId: status.targets[0].id, layout, slots: [existing.id, null] })
+    assert.equal(calibration.data.ok, true)
+    assert.deepEqual(calibration.data.stickers.map(({ slot, thumbnail }) => [slot, Boolean(thumbnail)]), [[1, true], [2, false]])
     await harness.request('/stickers/auto-label', {})
     let st
     for (let i = 0; i < 20; i += 1) {
@@ -423,6 +522,20 @@ test('multi-chat batch send guard, shared quota, and AI sticker labeling', { tim
     }
     assert.equal(st.job.state, 'done')
     assert.deepEqual(st.stickers[0].tags, ['高兴', '赞同'])
+
+    const scan = t.mock.method(NativeStickerPicker.prototype, 'collectFirstPage', async () => ({ layout, complete: true, items: [
+      { image: 'c2Vjb25k', slot: 1, position: { x: 63, y: 279 } },
+      { image: existing.image, slot: 2, position: { x: 151, y: 279 } },
+    ] }))
+    const targetId = status.targets[0].id
+    assert.match((await harness.request('/stickers/sync', { targetId })).data.error, /防截屏/)
+    assert.equal(scan.mock.callCount(), 0)
+    await harness.request('/settings', { captureProtected: false })
+    const refreshed = await harness.request('/stickers/sync', { targetId })
+    const firstPage = refreshed.data.stickers.filter(({ available }) => available)
+    assert.deepEqual(firstPage.map(({ slot, thumbnail }) => [slot, Boolean(thumbnail)]), [[1, true], [2, true]])
+    assert.equal(firstPage[1].id, existing.id)
+    assert.deepEqual(firstPage[1].tags, ['高兴', '赞同'])
   } finally {
     await harness.request('/detector', { action: 'stop' })
     harness.disposeAll()
@@ -643,6 +756,9 @@ test('headless clawbot QR bind, typing indicator, AES image inbound/sticker outb
       assert.equal(init.method, 'POST')
       return new Response('', { status: 200, headers: { 'x-encrypted-param': 'dl-out-1' } })
     }
+    if (String(url).includes('sendmessage') && body.msg.item_list[0].text_item?.text === '模拟发送超时') {
+      throw new Error('mock timeout')
+    }
     return new Response(JSON.stringify({ ret: 0, message_id: 8801 }), { status: 200 })
   })
 
@@ -716,6 +832,23 @@ test('headless clawbot QR bind, typing indicator, AES image inbound/sticker outb
     const previousImages = apiCalls.filter((c) => c.url.includes('sendmessage') && c.body.msg.item_list[0].type === 2).length
     assert.equal((await harness.callTool('wechat_send_image', { name: 'example.png' }, wake.sessionId)).ok, true)
     assert.equal(apiCalls.filter((c) => c.url.includes('sendmessage') && c.body.msg.item_list[0].type === 2).length, previousImages + 1)
+    const pendingSend = await harness.callTool('wechat_send', { messages: ['模拟发送超时'] }, wake.sessionId)
+    const deliveryId = pendingSend.results[0].deliveryId
+    let tracked
+    for (let i = 0; i < 20; i += 1) {
+      tracked = (await harness.request('/status')).data.recentSends.find((row) => row.id === deliveryId)
+      if (tracked?.status === 'unknown') break
+      await sleep(5)
+    }
+    assert.equal(tracked.status, 'unknown')
+    assert.equal(apiCalls.filter((c) => c.url.includes('sendmessage') && c.body.msg.item_list[0].text_item?.text === '模拟发送超时').length, 1)
+    assert.equal((await harness.request('/status')).data.totals.unknown, 1)
+    const stopsBeforeRename = apiCalls.filter((c) => c.url.includes('notifystop')).length
+    assert.equal((await harness.request('/settings', { targets: [{
+      name: '已改名的私聊', mode: 'clawbot', accountId: qrState.accountId, userId: qrState.userId,
+    }] })).data.ok, true)
+    assert.equal(apiCalls.filter((c) => c.url.includes('notifystop')).length, stopsBeforeRename)
+    assert.equal(harness.toolVisible('wechat_send', wake.sessionId), true)
   } finally {
     await harness.request('/detector', { action: 'stop' })
     harness.disposeAll()
@@ -1093,7 +1226,7 @@ test('only managed job outputs are archived and expired', async (t) => {
   assert.equal(readFileSync(original, 'utf8'), '用户文件')
 })
 
-test('an administrator reminder stays pending after iLink rejects it and completes after acceptance', async (t) => {
+test('an administrator reminder retries after rejection but not after an unknown result', async (t) => {
   const home = withTempHome(t, 'dsh-schedule-')
   t.mock.method(MacOSWeChatClient.prototype, 'isRunning', async () => false)
   const root = join(home, '.dsh', 'dsh-wechatbot')
@@ -1122,6 +1255,7 @@ test('an administrator reminder stays pending after iLink rejects it and complet
       assert.equal(msg.to_user_id, 'owner@im.wechat')
       assert.equal(msg.item_list[0].text_item.text, '约定提醒')
       submissions += 1
+      if (submissions === 3) throw new Error('mock timeout')
       return Response.json(submissions === 1 ? { ret: 0, errcode: -1 } : { ret: 0, message_id: '800' })
     }
     return Response.json({ ret: 0 })
@@ -1137,6 +1271,16 @@ test('an administrator reminder stays pending after iLink rejects it and complet
     for (let i = 0; i < 40 && schedules.list().length; i += 1) await sleep(10)
     assert.equal(submissions, 2)
     assert.deepEqual(schedules.list(), [])
+
+    await harness.request('/detector', { action: 'stop' })
+    schedules.add({ targetId: target.id, accountId: target.accountId, label: '约定提醒', runAt: Date.now() - 1000 })
+    await harness.request('/detector', { action: 'start' })
+    for (let i = 0; i < 40 && schedules.list().length; i += 1) await sleep(10)
+    assert.equal(submissions, 3)
+    assert.equal((await harness.request('/status')).data.totals.unknown, 1)
+    await harness.request('/detector', { action: 'stop' })
+    await harness.request('/detector', { action: 'start' })
+    assert.equal(submissions, 3)
     assert.deepEqual(harness.prompts, [])
   } finally {
     await harness.request('/detector', { action: 'stop' })
@@ -1144,38 +1288,59 @@ test('an administrator reminder stays pending after iLink rejects it and complet
   }
 })
 
-test('sticker capture requires the same window during fallback and reports capture permission', async (t) => {
-  const win = { id: 21, title: '示例群', onscreen: true, x: 0, y: 40, width: 600, height: 750 }
-  let current = win
+test('sticker calibration and sending use a moved, capture-protected window without taking screenshots', async () => {
+  let win = { id: 21, title: '示例群', x: 100, y: 40, width: 600, height: 750, sharing: 0 }
+  const calls = []
   const picker = new NativeStickerPicker({
-    expectedGroup: '示例群',
-    async frontWindowTitle() { return win.title },
-    async listWindows() { return [current] },
-    isCaptureProtected(window) { return window.sharing === 0 },
+    async prepareStickerHelper() {},
+    async getChatWindow(options) { assert.equal(options.detachedOnly, true); return win },
     layoutOf() { return { detached: true } },
+    async activateApp(target) { assert.equal(target, win) },
+    async assertFrontChat(target) { assert.equal(target, win) },
+    async runStickerHelper(command, ...args) {
+      if (command === 'sticker-cursor') return { x: 135, y: 745 }
+      assert.ok(['click', 'scroll'].includes(command))
+      calls.push([command, args[5], args[6], ...(command === 'scroll' ? [args[8]] : [])])
+      return { acted: true }
+    },
   })
-  const captures = []
-  let switchWindow = false
-  let rejectRegion = false
-  t.mock.method(picker, 'captureImage', async (args) => {
-    captures.push(args)
-    if (args.includes('-l')) {
-      if (switchWindow) current = { ...win, id: 22 }
-      throw new Error('could not create image from window')
-    }
-    if (rejectRegion) throw new Error('could not create image from rect')
+  const toolbar = await picker.cursorPoint({ countdown: 0 })
+  assert.deepEqual(toolbar, { x: 35, y: 705, width: 600, height: 750 })
+  const layout = { width: 600, height: 750, toolbar, favorites: { x: 140, y: 665 }, first: { x: 63, y: 279 } }
+  const sticker = { id: 'first-page', position: { x: 151, y: 279 } }
+  win = { ...win, x: 240, y: 65 }
+  const posted = await picker.send(sticker, { layout, beforeSubmit: () => calls.push(['submit']) })
+  assert.equal(posted.submitted, true)
+  assert.deepEqual(calls, [['click', 450, 792], ['click', 275, 770], ['click', 380, 730], ['scroll', 303, 344, 4800],
+    ['submit'], ['click', 391, 344]])
+  win = { ...win, width: 650 }
+  await assert.rejects(picker.send(sticker, { layout }), /窗口尺寸/)
+  assert.equal(calls.length, 6)
+})
+
+test('automatic sticker collection scans only the first page and caches relative positions', async (t) => {
+  const win = { id: 21, title: '示例群', x: 100, y: 40, width: 600, height: 750, sharing: 1 }
+  const actions = []
+  const picker = new NativeStickerPicker({
+    async prepareStickerHelper() {},
+    async getChatWindow() { return win },
+    layoutOf() { return { detached: true } },
+    async activateApp() {},
+    async assertFrontChat() {},
   })
-  t.mock.method(picker, 'helper', async () => ({ screenRecording: false }))
-  assert.equal((await picker.captureWindow(win, 'test-window.png')).viaRegion, true)
-  assert.equal(captures.length, 2)
-  rejectRegion = true
-  await assert.rejects(picker.captureWindow(win, 'test-window.png'), /缺少屏幕录制权限/)
-  switchWindow = true
-  await assert.rejects(picker.captureWindow(win, 'test-window.png'), /窗口位置已变化/)
-  assert.equal(captures.length, 5)
-  current = { ...win, sharing: 0 }
-  await assert.rejects(picker.captureWindow(win, 'test-window.png'), /禁止截屏/)
-  assert.equal(captures.length, 5)
+  const snapshot = t.mock.method(picker, 'snapshot', async () => ({ viaRegion: false }))
+  t.mock.method(picker, 'act', async (_target, point, scroll) => { actions.push([point, scroll]) })
+  t.mock.method(picker, 'helper', async (command) => {
+    if (command === 'toolbar') return { found: true, x: 35, y: 705 }
+    if (command === 'favorites') return { found: true, x: 136, y: 459 }
+    assert.equal(command, 'grid')
+    return { cells: [{ x: 59, y: 73, image: 'Zmlyc3Q=' }, { x: 147, y: 73, image: 'c2Vjb25k' }] }
+  })
+  const { items, layout } = await picker.collectFirstPage()
+  assert.equal(snapshot.mock.callCount(), 3)
+  assert.deepEqual(actions.filter(([, scroll]) => scroll).map(([, scroll]) => scroll), [4800])
+  assert.deepEqual(items.map(({ slot, position }) => [slot, position]), [[1, { x: 62, y: 278 }], [2, { x: 150, y: 278 }]])
+  assert.deepEqual(layout.toolbar, { x: 35, y: 705 })
 })
 
 test('desktop empty-@ 3.5s debounce merges follow-up content into a single wake turn', async (t) => {

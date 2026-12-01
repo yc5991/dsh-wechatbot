@@ -29,7 +29,7 @@ Everything runs through OS-level window APIs, UI Automation, system notification
 
 - **Capture-protected mode**: Enable it under Bot settings → Advanced → Desktop WeChat bridge. Desktop messages come only from system notifications. Sending uses the detached window title for target verification.
 - **Per-turn vision**: When `attachScreenshot` is enabled and capture-protected mode is off, turns include a downscaled capture starting from the first matched message of the batch.
-- **Native favorites**: Sync WeChat favorites in **Bot settings → Stickers**, label them in a separate session using the normal chat preset, edit the tags manually, and click-send from the native picker.
+- **Native favorites**: Collect the first page in **Bot settings → Stickers** to save thumbnails and window-relative positions. Use **Auto-label** to label new stickers in a separate DSH session. Sending clicks the cached position without capturing the screen. Refresh after reordering favorites or resizing the chat window.
 
 ## Configuration
 

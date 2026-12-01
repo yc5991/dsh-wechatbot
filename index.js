@@ -12,7 +12,7 @@
  */
 
 import Schema from '@deepseek-ai/schemastery'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, cpSync, statSync, renameSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, cpSync, statSync, renameSync, realpathSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -74,6 +74,8 @@ export const Config = Schema.object({
     .default(''),
   targets: Schema.union([Schema.array(Schema.object({
     name: Schema.string().required(),
+    displayName: Schema.string().default(''),
+    chatId: Schema.string().default(''),
     mode: Schema.union(['group', 'private', 'clawbot']).default('group'),
     accountId: Schema.string().default(''),
     userId: Schema.string().default(''),
@@ -82,6 +84,7 @@ export const Config = Schema.object({
   })).max(10), Schema.const(null)]).default(null),
   autoStart: Schema.boolean().description('打开 DSH 时启动已就绪的微信通道。').default(false),
   groupMentionsEnabled: Schema.boolean().description('允许通过 macOS 桌面微信的成员候选列表发送群聊 @。').default(false),
+  macCommandEnterToSend: Schema.boolean().description('在 macOS 桌面微信中使用 ⌘+Enter 发送。请与微信快捷键设置保持一致。').default(false),
   desktopRpaEnabled: Schema.union([Schema.boolean(), Schema.const(null)])
     .description('启用桌面微信桥接。未设置时沿用已配置的桌面聊天。')
     .default(null),
@@ -236,6 +239,7 @@ export function apply(ctx, config = {}) {
   const opts = {
     appName: activeConfig.appName || (process.platform === 'darwin' ? '微信' : 'Weixin'),
     captureProtected: activeConfig.captureProtected === true,
+    macCommandEnterToSend: activeConfig.macCommandEnterToSend === true,
     dragPoints: activeConfig.dragPoints || null,
     stickerDir: join(dataDir, 'stickers'),
     attachScreenshot: activeConfig.captureProtected !== true && activeConfig.attachScreenshot !== false,
@@ -355,10 +359,18 @@ export function apply(ctx, config = {}) {
   const activeTargets = () => targets.filter((item) => opts.desktopRpaEnabled || item.mode === 'clawbot')
   const chats = new Map(activeTargets().map((target) => [target.id, makeChatState(target)]))
   const overviewClient = { name: '', mode: 'group', client: null }
+  const sendLogPath = join(dataDir, 'send-status.json')
   const recentSends = []
+  try {
+    for (const row of JSON.parse(readDoc(sendLogPath, '[]')).slice(0, 20)) {
+      if (!Number.isFinite(row.at) || !row.targetId) continue
+      recentSends.push({ ...row, status: row.status === 'submitting' ? 'unknown' : row.status === 'queued' ? 'failed' : row.status })
+    }
+  } catch { /* a status file cannot prevent loading the bot */ }
   const deletingSessions = new Set()
   let detector = null
   let detectorStopping = false
+  let resetting = false
   let startupDesktopTargets = null
   let disposed = false
   const pendingMessages = () => [...chats.values()].flatMap((chat) => chat.pending)
@@ -388,6 +400,19 @@ export function apply(ctx, config = {}) {
   }
 
   const listBotSessions = () => trigger.listBotSessions(sessionRoutes())
+  function chatMemoryGroups() {
+    const groups = new Map()
+    for (const route of Object.values(sessionRoutes())) {
+      if (/^[a-f0-9]{20}$/u.test(route?.targetId || '')) groups.set(route.targetId, { id: route.targetId, name: route.targetName })
+    }
+    for (const target of targets) groups.set(target.id, { id: target.id, name: target.displayName || target.name })
+    return [...groups.values()]
+  }
+
+  function requireChatMemory(chatId) {
+    if (!chatMemoryGroups().some((item) => item.id === chatId)) throw new Error('找不到该聊天的记忆')
+    return chatId
+  }
   const isLocalTask = (id) => {
     try { return Boolean(id && !stickerLabelSessions.has(id) && !sessionChat(id) && !Object.hasOwn(sessionRoutes(), id)) }
     catch { return false }
@@ -505,13 +530,14 @@ export function apply(ctx, config = {}) {
           existing.sessions?.stop()
           existing.sessions = null
         }
+        if (existing.name !== item.name && item.mode !== 'clawbot') existing.client = null
         existing.name = item.name
+        existing.displayName = item.displayName
         existing.mode = item.mode
         existing.accountId = item.accountId
         existing.userId = item.userId
         existing.role = item.role
         existing.workspacePath = item.workspacePath
-        existing.client = null
       } else {
         chats.set(item.id, makeChatState(item))
       }
@@ -535,6 +561,7 @@ export function apply(ctx, config = {}) {
       appName: opts.appName,
       privateChat: chat.mode === 'private',
       captureProtected: opts.captureProtected,
+      macCommandEnterToSend: opts.macCommandEnterToSend,
       dragPoints: opts.dragPoints,
       expectedGroup: chat.name,
       atKeywords: opts.atKeywords,
@@ -574,14 +601,37 @@ export function apply(ctx, config = {}) {
   }
 
   const echoKey = (content) => String(content || '').replace(/\s+/g, '').slice(0, 80)
+  function persistSendStatus() {
+    if (resetting) return
+    try {
+      writeLocalFile(sendLogPath, JSON.stringify(recentSends.map(({ content, thumbnail, ...status }) => status)))
+    } catch (error) { runtime.lastError = `发送状态：${error.message}` }
+  }
+
+  function addRecentSend(chat, kind, content, details = {}) {
+    const row = { at: Date.now(), targetId: chat.id, targetName: chat.displayName || chat.name, kind, content, ...details }
+    recentSends.unshift(row)
+    recentSends.length = Math.min(recentSends.length, 20)
+    return row
+  }
+
+  function recordSendIssue(chat, kind, content, error) {
+    const status = error.deliveryStatus === 'unknown' ? 'unknown' : 'failed'
+    quota.record(status)
+    addRecentSend(chat, kind, content, { status })
+    persistSendStatus()
+  }
+
   function recordSubmission(chat, kind, content, details = {}, countForTurn = true) {
     quota.record()
     chat.lastSpeechAt = Date.now()
     if (details.sessionId && countForTurn) {
       turnSentCounts.set(details.sessionId, (turnSentCounts.get(details.sessionId) || 0) + 1)
     }
-    recentSends.unshift({ at: chat.lastSpeechAt, targetId: chat.id, targetName: chat.name, kind, content, ...details })
-    recentSends.length = Math.min(recentSends.length, 5)
+    const { statusRow, ...metadata } = details
+    if (statusRow) Object.assign(statusRow, { status: 'submitted', content })
+    else addRecentSend(chat, kind, content, { ...metadata, status: 'submitted' })
+    persistSendStatus()
     if (kind !== 'text') return
     const key = echoKey(content)
     if (key) chat.selfEcho.set(key, chat.lastSpeechAt)
@@ -629,6 +679,9 @@ export function apply(ctx, config = {}) {
         assertAdminDelivery(chat, binding, proactive)
         beforeSubmit?.()
       },
+    }).catch((error) => {
+      if (error.deliveryStatus === 'unknown') recordSendIssue(chat, 'text', content.slice(0, 120), error)
+      throw error
     })
   }
 
@@ -681,7 +734,7 @@ export function apply(ctx, config = {}) {
   }
 
   async function notifyTask(job) {
-    if (job.notifiedAt || isActiveTask(job) || ['cancelled', 'waiting_input'].includes(job.state) || taskNotices.has(job.id)) return
+    if (job.notifiedAt || job.noticeUnknownAt || isActiveTask(job) || ['cancelled', 'waiting_input'].includes(job.state) || taskNotices.has(job.id)) return
     const chat = chats.get(job.targetId)
     if (!sameAdministrator(chat, job) || !ilinkStore.activeWindowStatus(job.accountId, job.peerId).active) return
     taskNotices.add(job.id)
@@ -692,7 +745,10 @@ export function apply(ctx, config = {}) {
         + (summary ? `\n${summary}` : '') + (fileCount ? `\n有 ${fileCount} 份产物。` : '')
         + `\n详情用 /tasks ${job.id} 查看。`, null, true)
       tasks.update(job.id, { notifiedAt: Date.now() })
-    } catch (error) { runtime.lastError = `task-notice: ${error.message}` }
+    } catch (error) {
+      if (error.deliveryStatus === 'unknown') tasks.update(job.id, { noticeUnknownAt: Date.now() })
+      runtime.lastError = `task-notice: ${error.message}`
+    }
     finally { taskNotices.delete(job.id) }
   }
 
@@ -704,7 +760,7 @@ export function apply(ctx, config = {}) {
       error: outcome.error,
       ...(outcome.logs?.length ? { logs: outcome.logs } : {}),
       finishedAt: terminal ? (job.finishedAt || Date.now()) : undefined,
-      ...(job.state !== outcome.state && !repair ? { notifiedAt: undefined } : {}),
+      ...(job.state !== outcome.state && !repair ? { notifiedAt: undefined, noticeUnknownAt: undefined } : {}),
     })
     const chat = chats.get(job.targetId)
     if (sameAdministrator(chat, job)) recordTaskMemory(next)
@@ -1014,10 +1070,12 @@ export function apply(ctx, config = {}) {
         if (isSlashCommand(msg.content)) {
           if (wakeNow.delete(chat)) triggerTurn(chat, source).catch((error) => { runtime.lastError = error.message })
           if (chat.dedupe.claim(msg)) {
-            const operation = chat.queue.then(() => handleAdminSlash(chat, msg))
+            const operation = chat.queue.then(async () => {
+              await handleAdminSlash(chat, msg)
+              detector?.drain([msg])
+            })
             chat.queue = operation.catch((error) => { runtime.lastError = error.message })
           }
-          detector?.drain([msg])
           continue
         }
       }
@@ -1025,7 +1083,7 @@ export function apply(ctx, config = {}) {
       msg.isAtMe = msg.isAtMe || mentionsBot(msg.content, opts.atKeywords)
       if (!chat.dedupe.claim(msg)) continue
       chat.pending.push(msg)
-      if (chat.pending.length > 200) chat.pending.shift()
+      if (chat.mode !== 'clawbot' && chat.pending.length > 200) chat.pending.shift()
       if (msg.decision?.reply || (source !== 'catchup' && msg.isAtMe)) {
         if (chat.mode !== 'clawbot' && opts.mentionMergeSeconds > 0 && isEmptyMention(msg)) {
           debounceChats.add(chat)
@@ -1068,7 +1126,7 @@ export function apply(ctx, config = {}) {
     if (chat?.role === 'admin') return context + reply
       + '这是管理员一对一私聊。文件操作、测试和调研通过 wechat_task 派发，派发后告知任务编号。进度在管理员询问时查询，任务结果由插件通知。'
     const mentions = groupMentionsAllowed(chat)
-      ? '需要 @ 群成员时，在对应气泡用 {"text":"正文","mentions":["准确群昵称"]}，依据微信候选核对。' : ''
+      ? '需要 @ 群成员时，在对应气泡用 {"text":"正文","mentions":["完整群昵称"]}。' : ''
     return context + reply + mentions + '结合上下文，以自然、简洁的表达回应当前聊天。'
   }
 
@@ -1315,7 +1373,10 @@ export function apply(ctx, config = {}) {
         if (typingTimer) void client.setTyping(false, peerId).catch(() => {})
         typingTimer = null
         releaseTurn()
-        await client.sendChunks(reply, { formatMarkdown: true, beforeSubmit: stillCurrent, priority })
+        await client.sendChunks(reply, { formatMarkdown: true, beforeSubmit: stillCurrent, priority }).catch((error) => {
+          if (error.deliveryStatus === 'unknown') recordSendIssue(chat, 'text', reply.slice(0, 120), error)
+          throw error
+        })
         recordSubmission(chat, 'text', reply.slice(0, 120), { sessionId }, false)
         chat.sessions?.rememberReply(sessionId, [reply])
       }
@@ -1342,7 +1403,7 @@ export function apply(ctx, config = {}) {
       if (!detector || detectorStopping || disposed) return { ok: true, mode: 'idle', reason: '机器人正在停止' }
       const isDesktop = chat.mode !== 'clawbot'
       const desktopInactive = () => isDesktop && (desktopPaused || !opts.desktopRpaEnabled || chats.get(chat.id) !== chat)
-      if (desktopInactive()) return { ok: true, mode: 'idle', reason: '桌面微信桥接未运行' }
+      if (chats.get(chat.id) !== chat || desktopInactive()) return { ok: true, mode: 'idle', reason: '当前聊天通道未运行' }
       if (chat.adminTurn) return { ok: true, mode: 'idle', reason: '等待管理员会话完成当前回复' }
       if (chat.role === 'admin' && !isDirectory(adminWorkspace(chat))) {
         runtime.lastError = '管理员工作区不可用，请用 /ws 切换到有效的 DSH 工作区'
@@ -1404,7 +1465,7 @@ export function apply(ctx, config = {}) {
         await mgr.close(mgr.current.sessionId, { reason: staleReason })
       }
       let win = chat.role === 'admin' ? mgr.current : mgr.openWindow()
-      if (detectorStopping || disposed || desktopInactive()) return { ok: true, mode: 'idle', reason: '当前通道未运行' }
+      if (detectorStopping || disposed || chats.get(chat.id) !== chat || desktopInactive()) return { ok: true, mode: 'idle', reason: '当前通道未运行' }
       if (win && (deletingSessions.has(win.sessionId) || !trigger.canReuse(win.sessionId,
         chat.role === 'admin' ? normalizePath(adminWorkspace(chat)) : undefined))) {
         mgr.forget(win.sessionId)
@@ -1425,8 +1486,8 @@ export function apply(ctx, config = {}) {
           const agentPreset = isDevTurn ? 'standard' : opts.agentPreset
           const workspacePath = chat.role === 'admin' ? adminWorkspace(chat) : ''
           const created = await trigger.createSession({ agentPreset, workspacePath })
-          if (disposed || detectorStopping || desktopInactive()) {
-            if (chat.role !== 'admin') await trigger.archive(created.sessionId)
+          if (disposed || detectorStopping || chats.get(chat.id) !== chat || desktopInactive()) {
+            await trigger.archive(created.sessionId)
             return { ok: false, error: '机器人正在停止' }
           }
           if (isDevTurn) devModeSessions.add(created.sessionId)
@@ -1587,6 +1648,10 @@ export function apply(ctx, config = {}) {
         scheduleStore.markTriggered(job.id)
         recordSubmission(chat, 'text', job.label)
       } catch (error) {
+        if (error.deliveryStatus === 'unknown') {
+          scheduleStore.markTriggered(job.id)
+          recordSendIssue(chat, 'text', job.label, error)
+        }
         runtime.lastError = `schedule: ${error.message}`
       } finally {
         schedulesInFlight.delete(job.id)
@@ -1638,6 +1703,18 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  async function acceptPrivateMessages(service, msgs) {
+    if (detector !== service || detectorStopping || disposed) throw new Error('私聊通道正在停止，消息将在重连后补收')
+    const allowed = msgs.filter((msg) => {
+      const chat = chats.get(msg.targetId)
+      return chat?.mode === 'clawbot' && (!msg.transportAccountId || chat.accountId === msg.transportAccountId)
+    })
+    const added = service.enqueue(allowed, 'ilink')
+    service.columns.ilink = (service.columns.ilink || 0) + added
+    await Promise.all(allowed.filter((msg) => isSlashCommand(msg.content)).map((msg) => chats.get(msg.targetId)?.queue))
+    return added
+  }
+
   /**
    * Start the detector service.
    *
@@ -1677,14 +1754,16 @@ export function apply(ctx, config = {}) {
       result = await service.start()
       if (!active()) return { running: false }
       if (clawbotChats.length) {
-        await ilinkBridge.start(clawbotChats, async (msgs) => {
-          if (!active()) return 0
-          const added = service.enqueue(msgs, 'ilink')
-          service.columns.ilink = (service.columns.ilink || 0) + added
-          await Promise.all(msgs.filter((msg) => isSlashCommand(msg.content)).map((msg) => chats.get(msg.targetId)?.queue))
-          return added
-        })
+        // The persisted queue is authoritative after a stop or a reload.
+        for (const chat of clawbotChats) {
+          chat.pending = []
+          chat.dedupe = new MessageDedupe()
+        }
+        const privateIds = new Set(clawbotChats.map((chat) => chat.id))
+        enqueue(service.queue.filter((message) => message.source === 'ilink' && privateIds.has(message.targetId)), 'ilink')
       }
+      await ilinkBridge.start(clawbotChats, (msgs) => acceptPrivateMessages(service, msgs),
+        (targetId, messageId) => service.hasPrivateMessage(targetId, messageId))
     } catch (error) {
       if (!active()) return { running: false }
       await ilinkBridge.stop().catch(() => {})
@@ -1716,8 +1795,7 @@ export function apply(ctx, config = {}) {
     // answering a backlog is worse than staying quiet.
     try {
       const cutoff = Date.now() - 10 * 60 * 1000
-      const recent = service.queue.filter((message) => Number(message.queuedAt || 0) >= cutoff
-        && (!readyDesktop || message.source === 'ilink'))
+      const recent = readyDesktop ? [] : service.queue.filter((message) => message.source !== 'ilink' && Number(message.queuedAt || 0) >= cutoff)
       enqueue(recent.map((message) => message.isAtMe && opts.triggerOnNotification ? message
         : Object.assign(message, { decision: { ...message.decision, reply: false } })), 'catchup')
     } catch (error) {
@@ -1917,12 +1995,14 @@ export function apply(ctx, config = {}) {
             mode: chat.mode,
             role: chat.role || 'chat',
             workspacePath: chat.role === 'admin' ? adminWorkspace(chat) : '',
+            configuredWorkspacePath: chat.role === 'admin' ? configuredAdminWorkspace(chat.workspacePath) : '',
             defaultWorkspacePath: chat.role === 'admin' ? configuredAdminWorkspace(chat.workspacePath) || runtimeWorkspace : '',
             devMode: chat.devMode === true,
             accountId: chat.accountId,
             userId: peerId,
             ready,
             tokenStale: stale,
+            connection: ilinkBridge.connectionState(chat.accountId),
             hasContextToken: win.hasToken,
             windowActive: win.active,
             windowRemainingMinutes: Math.floor(win.remainingMs / 60_000),
@@ -1933,6 +2013,7 @@ export function apply(ctx, config = {}) {
           id: chat.id,
           name: chat.name,
           mode: chat.mode,
+          displayName: chat.displayName,
           ready: readiness[chat.id] === true,
           windowCaptureProtected: protection[chat.id] === true,
           pending: chat.pending.length,
@@ -2090,11 +2171,12 @@ export function apply(ctx, config = {}) {
     output: textOutput('Native stickers or submission result.'),
     async execute(args = {}, exec) {
       try {
-        activeToolChat(exec?.agent?.id)
+        const chat = activeToolChat(exec?.agent?.id)
         await stickerLibrary.ready()
         if (args.action === 'send') return JSON.stringify(await sendNativeSticker(args.id, () => activeToolChat(exec?.agent?.id), exec?.agent?.id))
         const query = String(args.query ?? '').trim().toLocaleLowerCase()
-        const matches = stickerLibrary.load().items.filter((item) => item.available && (item.tags.length || item.description)
+        const library = stickerLibrary.load()
+        const matches = library.items.filter((item) => canSendFavorite(chat, library, item) && (item.tags.length || item.description)
           && (!query || [...item.tags, item.description].some((label) => label.toLocaleLowerCase().includes(query))))
         const stickers = matches.slice(0, 20).map(({ id, tags, description }) => ({ id, tags, description }))
         return JSON.stringify({ ok: true, count: matches.length, stickers })
@@ -2104,23 +2186,28 @@ export function apply(ctx, config = {}) {
     },
   }, 'dsh-wechatbot: wechat_stickers')
 
+  function canSendFavorite(chat, library, sticker) {
+    return sticker.available && (chat.mode === 'clawbot' ? Boolean(sticker.image) : Boolean(library.layout && sticker.position))
+  }
+
   async function sendNativeSticker(id, resolveChat, sessionId = '') {
     await stickerLibrary.ready()
     return runForChat(resolveChat(), async () => {
       const chat = resolveChat()
-      const sticker = stickerLibrary.load().items.find((item) => item.id === id && item.available)
-      if (!sticker) throw new Error('该收藏表情不可用，请重新获取微信表情')
+      const library = stickerLibrary.load()
+      const sticker = library.items.find((item) => item.id === id && canSendFavorite(chat, library, item))
+      if (!sticker) throw new Error(chat.mode === 'clawbot' ? '该收藏表情缺少图片' : '该收藏表情没有首屏坐标，请刷新校准')
       if (!quota.canSpeak()) throw new Error('今日发言额度用完')
       try {
         const c = await ensureClient(chat)
         if (typeof c.sendSticker !== 'function') throw new Error('当前平台不支持微信收藏表情')
-        const result = await c.sendSticker(sticker, { beforeSubmit: resolveChat })
+        const result = await c.sendSticker(sticker, { layout: library.layout, beforeSubmit: resolveChat })
         if (!result.submitted) throw new Error('微信表情点击未提交')
         recordSubmission(chat, 'sticker', sticker.tags.join(' · ') || sticker.description || '收藏表情',
-          { thumbnail: `data:image/png;base64,${sticker.image}`, sessionId })
+          { ...(sticker.image ? { thumbnail: `data:image/png;base64,${sticker.image}` } : {}), sessionId })
         return { ok: true, ...result }
       } catch (error) {
-        quota.record('failed')
+        recordSendIssue(chat, 'sticker', sticker.tags.join(' · ') || sticker.description || '收藏表情', error)
         throw error
       }
     })
@@ -2159,7 +2246,7 @@ export function apply(ctx, config = {}) {
             recordSubmission(chat, 'image', basename(target), { sessionId: exec?.agent?.id })
             return outcome
           } catch (error) {
-            quota.record('failed')
+            recordSendIssue(chat, 'image', basename(target), error)
             throw error
           }
         })
@@ -2226,7 +2313,7 @@ export function apply(ctx, config = {}) {
 
   registerTool({
     name: 'wechat_send',
-    description: '按顺序发送消息，每项一个气泡。开启群聊 @ 后，macOS 桌面群可用 {text, mentions} 提醒指定成员；mentions 填准确的群昵称。已提交的气泡无需重发。',
+    description: '按顺序发送消息，每项一个气泡。开启群聊 @ 后，macOS 桌面群可用 {text, mentions} 提醒指定成员，mentions 填完整群昵称。群聊 @ 发送失败时结束本轮发送，在 DSH 说明原因。已提交的气泡无需重发。',
     parameters: {
       type: 'object',
       properties: {
@@ -2268,7 +2355,7 @@ export function apply(ctx, config = {}) {
     try {
       const previewChat = activeToolChat(sessionId)
       if (cleaned.some((item) => item.mentions.length) && !groupMentionsAllowed(previewChat)) {
-        throw new Error('群成员提醒仅适用于已开启该功能的 macOS 桌面群聊')
+        throw new Error('群成员提醒仅适用于已开启群聊 @ 的 macOS 桌面群聊')
       }
       if (previewChat.mode === 'clawbot') {
         const results = cleaned.map(({ text: draft }) => [...draft].length <= opts.maxMessageChars
@@ -2284,10 +2371,14 @@ export function apply(ctx, config = {}) {
         const priority = chat.replyDeliveries.size ? 'reply' : false
         chat.replyDeliveries.add(delivery)
         turnSentCounts.set(sessionId, (turnSentCounts.get(sessionId) || 0) + 1)
+        const rows = accepted.map((draft) => addRecentSend(chat, 'text', draft, { id: randomUUID(), status: 'queued' }))
+        persistSendStatus()
         void (async () => {
           let previous = ''
+          let index = 0
           try {
-            for (const draft of accepted) {
+            for (const row of rows) {
+              const draft = row.content
               if (previous && !priority && opts.antiDetection.naturalCadence && c.delayMax > 0) {
                 await new Promise((resolve) => setTimeout(resolve, c.nextBubblePause(previous, draft) * 1000))
               }
@@ -2297,16 +2388,27 @@ export function apply(ctx, config = {}) {
                   throw new Error('私聊会话或绑定已变化')
                 }
                 if (!quota.canSpeak()) throw new Error('今日发言额度用完')
+                row.status = 'submitting'
+                persistSendStatus()
               } })
-              recordSubmission(chat, 'text', outcome.sent, { sessionId }, false)
+              recordSubmission(chat, 'text', outcome.sent, { sessionId, statusRow: row }, false)
               chat.sessions.rememberReply(sessionId, [outcome.sent])
               previous = outcome.sent
+              index += 1
             }
           } catch (error) {
+            if (rows[index] && rows[index].status !== 'submitted') {
+              rows[index].status = error.deliveryStatus === 'unknown' ? 'unknown' : 'failed'
+              quota.record(rows[index].status)
+            }
+            for (const row of rows.slice(index + 1)) row.status = 'failed'
+            persistSendStatus()
             if (!delivery.signal.aborted) runtime.lastError = `send: ${error.message}`
           } finally { chat.replyDeliveries.delete(delivery) }
         })()
-        return JSON.stringify({ ok: accepted.length === cleaned.length, queued: true, queuedCount: accepted.length, sentCount: 0, results })
+        const ids = rows.map((row) => row.id)
+        return JSON.stringify({ ok: accepted.length === cleaned.length, queued: true, queuedCount: accepted.length, sentCount: 0,
+          results: results.map((row) => row.ok ? { ...row, deliveryId: ids.shift() } : row) })
       }
       return await runForChat(previewChat, async () => {
         const chat = activeToolChat(sessionId)
@@ -2328,7 +2430,7 @@ export function apply(ctx, config = {}) {
           try {
             const beforeSubmit = () => {
               const current = activeToolChat(sessionId)
-              if (mentions.length && !groupMentionsAllowed(current)) throw new Error('群成员提醒已关闭')
+              if (mentions.length && !groupMentionsAllowed(current)) throw new Error('群聊 @ 已关闭')
             }
             beforeSubmit()
             if (sentCount > 0 && opts.antiDetection.naturalCadence && (c.delayMax ?? 0) > 0) {
@@ -2623,6 +2725,9 @@ export function apply(ctx, config = {}) {
         const res = await c.sendFile(resolved, {
           caption: args.caption || '',
           beforeSubmit: () => activeToolChat(sessionId),
+        }).catch((error) => {
+          recordSendIssue(chat, 'file', basename(resolved), error)
+          throw error
         })
         recordSubmission(chat, 'file', res.fileName, { sessionId })
         return JSON.stringify({ ok: true, ...res })
@@ -2789,7 +2894,7 @@ export function apply(ctx, config = {}) {
     return editor?.entries?.().find((row) => row.options?.id === 'dsh-wechatbot')
   }
 
-  async function saveSettings(patch) {
+  async function saveSettings(patch, { clearHiddenTargets = false } = {}) {
     const editor = ctx.get('configEditor')
     const entry = configEntry()
     if (!entry || !editor?.edit) throw new Error('当前配置无法保存，请确认插件已启用。')
@@ -2811,16 +2916,25 @@ export function apply(ctx, config = {}) {
         if (key === 'targets') {
           const bridge = Object.hasOwn(changes, 'desktopRpaEnabled') ? changes.desktopRpaEnabled : next.desktopRpaEnabled
           const submitted = configuredTargets({ targets: value })
-          const savedDesktop = bridge === false && submitted.every((item) => item.mode === 'clawbot')
+          const savedDesktop = !clearHiddenTargets && bridge === false && submitted.every((item) => item.mode === 'clawbot')
             ? configuredTargets(next).filter((item) => item.mode !== 'clawbot') : []
-          next.targets = configuredTargets({ targets: [...submitted, ...savedDesktop] }).map(({ name, mode, accountId, userId, role, workspacePath }) => {
-            if (mode !== 'clawbot') return { name, mode }
-            const workspace = role === 'admin' ? expandHome(workspacePath) : ''
+          const previous = configuredTargets(next)
+          next.targets = configuredTargets({ targets: [...submitted, ...savedDesktop] }).map(({ name, mode, accountId, userId, role, workspacePath, displayName }) => {
+            if (mode !== 'clawbot') return { name, mode, ...(displayName ? { displayName } : {}) }
+            const binding = ilinkStore.getAccount(accountId)
+            if (userId && binding?.userId && userId !== binding.userId) throw new Error('扫码绑定的微信用户与聊天配置不一致')
+            const peer = userId || binding?.userId || ''
+            const existing = previous.find((row) => row.mode === 'clawbot' && (
+              row.accountId === accountId && (!row.userId || row.userId === peer)
+              || peer && row.userId === peer && binding?.userId === peer))
+            const previousWorkspace = existing?.accountId !== accountId ? existing?.workspacePath : ''
+            const workspace = role === 'admin' ? expandHome(workspacePath || previousWorkspace) : ''
             if (workspace && !isDirectory(workspace)) throw new Error(`「${name}」的默认工作区不存在或不可访问`)
             if (role === 'admin' && !userId && !ilinkStore.getAccount(accountId)?.userId) {
               throw new Error(`「${name}」尚未绑定微信用户，请重新扫码后设为管理员`)
             }
-            return { name, mode, accountId, role: role || 'chat', ...(workspace ? { workspacePath: workspace } : {}), ...(userId ? { userId } : {}) }
+            return { name, mode, accountId, role: role || 'chat', ...(workspace ? { workspacePath: workspace } : {}),
+              ...(peer ? { userId: peer } : {}), ...(existing ? { chatId: existing.id } : {}) }
           })
         } else if (fields) {
           if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -2846,9 +2960,6 @@ export function apply(ctx, config = {}) {
     const bridgeChanged = bridge !== opts.desktopRpaEnabled
     opts.desktopRpaEnabled = bridge
     if (bridgeChanged) startupDesktopTargets = null
-    if (targetsChanged) {
-      if (detector) await stopDetector()
-    }
     if (targetsChanged || bridgeChanged) syncTargetsInPlace(nextTargets)
     if (Object.hasOwn(changes, 'captureProtected')) {
       opts.captureProtected = activeConfig.captureProtected === true
@@ -2867,8 +2978,13 @@ export function apply(ctx, config = {}) {
     opts.scanEnabled = opts.ocrEnabled && activeConfig.scan?.enabled !== false
     opts.scanIntervalMinutes = Math.max(1, Number(activeConfig.scan?.intervalMinutes ?? 5))
     opts.triggerOnNotification = opts.captureProtected || activeConfig.trigger?.onNotification !== false
-    if (detector && (bridgeChanged || ['captureProtected', 'ocrEnabled', 'scan', 'trigger'].some((key) => Object.hasOwn(changes, key)))) {
-      await detector.updateDesktopSources(desktopSources())
+    if (detector && (targetsChanged || bridgeChanged || ['captureProtected', 'ocrEnabled', 'scan', 'trigger'].some((key) => Object.hasOwn(changes, key)))) {
+      const service = detector
+      await service.updateDesktopSources(desktopSources())
+      if (targetsChanged && service === detector && !detectorStopping && !disposed) {
+        await ilinkBridge.updateTargets([...chats.values()].filter((chat) => chat.mode === 'clawbot'),
+          (msgs) => acceptPrivateMessages(service, msgs), (targetId, messageId) => service.hasPrivateMessage(targetId, messageId))
+      }
       if (!chats.size && detector) await stopDetector()
     }
     for (const [key, contents] of Object.entries(documents)) writeLocalFile(docs[key], contents)
@@ -2883,6 +2999,27 @@ export function apply(ctx, config = {}) {
       for (const holder of [overviewClient, ...chats.values()]) {
         holder.client?.then?.((c) => { if (c) c.antiDetection = opts.antiDetection }).catch?.(() => {})
       }
+    }
+    if (Object.hasOwn(changes, 'macCommandEnterToSend')) {
+      opts.macCommandEnterToSend = settings.macCommandEnterToSend
+      for (const holder of [overviewClient, ...chats.values()]) {
+        holder.client?.then((client) => { client.macCommandEnterToSend = opts.macCommandEnterToSend }).catch(() => {})
+      }
+    }
+    const replyKeys = ['atKeywords', 'proactiveReplyProbability', 'dailyProactiveLimit', 'maxMessageChars', 'maxMessagesPerCall',
+      'replyDelayMinSeconds', 'replyDelayMaxSeconds', 'replyCooldownSeconds', 'screenshotMaxWidth', 'dragPoints']
+    for (const key of replyKeys) {
+      if (Object.hasOwn(changes, key)) opts[key] = settings[key]
+    }
+    quota.dailyLimit = opts.dailyProactiveLimit
+    if (detector) Object.assign(detector.policy, { atKeywords: opts.atKeywords, proactiveProbability: opts.proactiveReplyProbability })
+    if (['atKeywords', 'dragPoints', 'replyDelayMinSeconds', 'replyDelayMaxSeconds'].some((key) => Object.hasOwn(changes, key))) {
+      for (const holder of [overviewClient, ...chats.values()]) holder.client = null
+    }
+    for (const [key, property] of [['reuseWindowMinutes', 'reuseWindowMs'], ['archiveAfterMinutes', 'archiveAfterMs']]) {
+      if (!Object.hasOwn(changes, key)) continue
+      opts[key] = settings[key]
+      for (const chat of chats.values()) if (chat.sessions) chat.sessions[property] = opts[key] * 60_000
     }
     if (Object.hasOwn(changes, 'adminPreset')) {
       opts.adminPreset = activeConfig.adminPreset || 'standard'
@@ -2911,6 +3048,79 @@ export function apply(ctx, config = {}) {
     return JSON.parse(await toolDefs.get(name).execute(args))
   }
 
+  let settingsQueue = Promise.resolve()
+  function withSettingsMutation(action) {
+    const next = settingsQueue.then(action)
+    settingsQueue = next.catch(() => {})
+    return next
+  }
+
+  const backupRoot = join(stateDir(), 'reset-backups')
+
+  async function resetPluginData({ confirm }) {
+    if (confirm !== true) throw new Error('请确认清空插件运行数据')
+    if (!configEntry()) throw new Error('当前配置无法保存，请确认插件已启用')
+    if (resetting) throw new Error('正在清空插件数据')
+    if (taskControllers.size || refreshingTasks.size || ilinkBridge.outboxes.size || stickerLabelJob?.state === 'running') {
+      throw new Error('请等待当前发送、后台任务和表情标注结束再清空')
+    }
+    resetting = true
+    const previous = activeConfig
+    const archived = []
+    const moved = []
+    const backupId = randomUUID()
+    const backupPath = join(backupRoot, backupId)
+    let changed = false
+    try {
+      ilinkLogin.stopAll()
+      await stopDetector()
+      await withScreen(async () => {})
+      const sessions = listBotSessions()
+      mkdirSync(backupPath, { recursive: true, mode: 0o700 })
+      writeLocalFile(join(backupPath, 'reset.json'), JSON.stringify({ settings: Config(previous), sessions }))
+      for (const session of sessions.filter((row) => !row.archived)) {
+        const result = await trigger.archive(session.sessionId)
+        if (!result.archived) throw new Error(result.error || '无法归档机器人会话')
+        archived.push(session.sessionId)
+      }
+      changed = true
+      await saveSettings({ targets: [], expectedGroup: '', autoStart: false, desktopRpaEnabled: false }, { clearHiddenTargets: true })
+      for (const [path, name] of [[dataDir, 'data'], [ilinkStore.dir, 'ilink'], [docs.memory, 'MEMORY.md']]) {
+        const info = lstatSync(path, { throwIfNoEntry: false })
+        if (!info) continue
+        if (info.isSymbolicLink() || (path === docs.memory ? !info.isFile() : !info.isDirectory())) throw new Error('插件数据路径无效，已中止清空')
+        const dest = join(backupPath, name)
+        renameSync(path, dest)
+        moved.push([path, dest])
+      }
+      memory.ensure([])
+      quota.state = quota.load()
+      recentSends.length = 0
+      ilinkBridge.staleAccounts.clear()
+      ilinkBridge.typingTickets.clear()
+      desktopPaused = false
+      runtime.autoStartError = null
+      runtime.lastError = null
+      return { ok: true, backupId, archived: archived.length }
+    } catch (error) {
+      for (const [path, dest] of moved.reverse()) {
+        if (path === docs.memory && existsSync(path)) rmSync(path)
+        renameSync(dest, path)
+      }
+      if (changed) {
+        const editor = ctx.get('configEditor')
+        const entry = configEntry()
+        if (editor?.edit && entry) await editor.edit(entry, () => previous)
+        activeConfig = previous
+        const restored = configuredTargets(previous)
+        opts.desktopRpaEnabled = bridgeEnabled(previous, restored)
+        syncTargetsInPlace(restored)
+      }
+      await Promise.allSettled(archived.map((sessionId) => trigger.unarchive(sessionId)))
+      throw error
+    } finally { resetting = false }
+  }
+
   async function stickerPanel() {
     requireDesktopBridge()
     await stickerLibrary.ready()
@@ -2918,11 +3128,11 @@ export function apply(ctx, config = {}) {
     return {
       ok: true,
       scannedAt: library.scannedAt,
-      complete: library.complete,
-      needsRescan: library.needsRescan === true,
+      layout: library.layout ?? null,
       job: stickerLabelJob,
-      stickers: library.items.map(({ id, tags, description, source, available, image }) => ({
-        id, tags, description, source, available, thumbnail: `data:image/png;base64,${image}`,
+      stickers: library.items.map(({ id, tags, description, source, available, image, slot, position }) => ({
+        id, tags, description, source, available, slot, calibrated: Boolean(library.layout && position),
+        thumbnail: image ? `data:image/png;base64,${image}` : null,
       })),
     }
   }
@@ -2964,7 +3174,7 @@ export function apply(ctx, config = {}) {
     requireDesktopBridge()
     await stickerLibrary.ready()
     if (stickerLabelJob?.state === 'running') return stickerPanel()
-    const items = stickerLibrary.load().items.filter((row) => row.available && row.source === null)
+    const items = stickerLibrary.load().items.filter((row) => row.available && row.image && row.source === null)
     if (!items.length) throw new Error('当前没有待标注的收藏表情')
     const job = { state: 'running', total: items.length, processed: 0, updated: 0 }
     stickerLabelJob = job
@@ -2985,8 +3195,17 @@ export function apply(ctx, config = {}) {
     ['/targets', () => runPanelAction('wechat_groups')],
     ['/sessions', async () => {
       await deletion.visitJobs().catch((error) => { runtime.lastError = error.message })
-      return runPanelAction('wechat_session', { action: 'list' })
+      return { ...(await runPanelAction('wechat_session', { action: 'list' })), chats: chatMemoryGroups() }
     }],
+    ['/sessions/content', async (params) => {
+      const sessionId = params.get('sessionId')
+      if (!listBotSessions().some((row) => row.sessionId === sessionId)) throw new Error('找不到这条机器人会话')
+      const cursor = params.get('beforeSeq')
+      const beforeSeq = cursor === null ? undefined : Number(cursor)
+      if (cursor !== null && (!/^\d+$/u.test(cursor) || !Number.isSafeInteger(beforeSeq))) throw new Error('会话页码无效')
+      return { ok: true, ...(await trigger.conversationPage(sessionId, beforeSeq)) }
+    }],
+    ['/sessions/memory', (params) => ({ ok: true, text: memory.chatDocument(requireChatMemory(params.get('chatId'))) })],
     ['/stickers', stickerPanel],
     ['/diagnostics', async () => {
       const [inbox, injection] = await Promise.all([
@@ -3002,7 +3221,19 @@ export function apply(ctx, config = {}) {
   }
 
   const writes = new Map([
-    ['/settings', saveSettings],
+    ['/settings', (args) => withSettingsMutation(() => saveSettings(args))],
+    ['/data/reset', (args) => withSettingsMutation(() => resetPluginData(args))],
+    ['/data/reset/open', ({ backupId }) => {
+      if (!/^[a-f0-9-]{36}$/u.test(backupId || '')) throw new Error('无效的备份编号')
+      const path = join(backupRoot, backupId)
+      if (!isInsideDirectory(backupRoot, path) || !isDirectory(path)) throw new Error('找不到清理备份')
+      return openLocalDirectory(path)
+    }],
+    ['/sessions/memory', ({ chatId, confirm }) => {
+      if (confirm !== true) throw new Error('请确认清空本聊天的记忆')
+      memory.clearChat(requireChatMemory(chatId))
+      return { ok: true, text: memory.chatDocument(chatId) }
+    }],
     ['/workspace/open', async () => {
       await trigger.ensureWorkspace()
       return openLocalDirectory(runtimeWorkspace)
@@ -3032,20 +3263,28 @@ export function apply(ctx, config = {}) {
       if (!['restore', 'archive', 'remove'].includes(args.action)) throw new Error('未知会话操作')
       return runPanelAction('wechat_session', { action: args.action, sessionId: args.sessionId })
     }],
-    ['/stickers/sync', async (args) => {
+    ['/stickers/point', (args) => withScreen(async () => {
       const chat = panelChat(args.targetId)
-      if (chat.mode === 'clawbot') throw new Error('官方私聊通道不支持从桌面微信采集收藏表情，请选择普通群聊或私聊采集')
-      if (opts.captureProtected) throw new Error('已开启防截屏模式，无法采集微信收藏表情')
-      const client = await ensureClient(chat)
-      if (typeof client.collectStickers !== 'function') throw new Error('当前平台不支持微信收藏表情')
+      if (chat.mode === 'clawbot') throw new Error('请选择桌面聊天校准收藏表情')
+      const point = await new NativeStickerPicker(await ensureClient(chat)).cursorPoint()
+      return { ok: true, point }
+    })],
+    ['/stickers/sync', (args) => withScreen(async () => {
+      const chat = panelChat(args.targetId)
+      if (chat.mode === 'clawbot') throw new Error('请选择桌面聊天获取收藏表情')
+      if (opts.captureProtected) throw new Error('防截屏模式下无法自动获取，请临时关闭后再获取或使用手动校准')
       await stickerLibrary.ready()
-      await withScreen(async () => {
-        requireDesktopBridge()
-        if (opts.captureProtected) throw new Error('防截屏模式下无法采集微信收藏表情')
-        stickerLibrary.synchronize(await client.collectStickers())
-      })
+      const picker = new NativeStickerPicker(await ensureClient(chat))
+      stickerLibrary.synchronize(await picker.collectFirstPage())
       return stickerPanel()
-    }],
+    })],
+    ['/stickers/calibrate', (args) => withScreen(async () => {
+      requireDesktopBridge()
+      if (panelChat(args.targetId).mode === 'clawbot') throw new Error('请选择桌面聊天校准收藏表情')
+      await stickerLibrary.ready()
+      stickerLibrary.calibrate(args.layout, args.slots)
+      return stickerPanel()
+    })],
     ['/stickers/auto-label', startStickerLabels],
     ['/stickers/labels', async (args) => {
       requireDesktopBridge()
@@ -3083,15 +3322,17 @@ export function apply(ctx, config = {}) {
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
         res.end(JSON.stringify(body))
       }
-      const path = new URL(req.url || '/', 'http://127.0.0.1').pathname.slice(PANEL_PATH.length)
+      const url = new URL(req.url || '/', 'http://127.0.0.1')
+      const path = url.pathname.slice(PANEL_PATH.length)
       try {
-        if (req.method === 'GET' && reads.has(path)) return send(200, await reads.get(path)())
+        if (req.method === 'GET' && reads.has(path)) return send(200, await reads.get(path)(url.searchParams))
         if (req.method !== 'POST' || (path !== '/screenshot' && !writes.has(path))) {
           return send(reads.has(path) || writes.has(path) || path === '/screenshot' ? 405 : 404, { error: '接口不可用' })
         }
         if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] || '')) {
           return send(415, { error: '请求需要 JSON' })
         }
+        if (resetting) return send(409, { error: '正在清空插件数据' })
         const args = await readPanelBody(req, path === '/settings' ? 10 * 1024 * 1024 : 64 * 1024)
         if (path === '/screenshot') {
           if (!opts.desktopRpaEnabled) return send(409, { error: '桌面微信桥接已关闭' })

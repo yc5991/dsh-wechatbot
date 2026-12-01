@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "微信机器人",
-    "description": "通过微信官方 iLink 协议连接微信私聊，在 DSH 中运行微信机器人。",
+    "description": "通过微信官方 iLink 协议连接微信私聊，在 DSH 中运行微信机器人。macOS 桌面群聊支持 @，发送键可选 Enter 或 ⌘+Enter。",
     "detail": "docs/PANEL.md"
   }
 }

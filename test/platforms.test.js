@@ -22,6 +22,7 @@ test('defaults, multi-format clipboard parser, and anti-detection humanize primi
   const defaults = Config({})
   assert.equal(defaults.agentPreset, 'wechatbot')
   assert.equal(defaults.captureProtected, false)
+  assert.equal(defaults.macCommandEnterToSend, false)
   assert.equal(defaults.maxTurnsPerSession, 30)
   assert.deepEqual(normalizeAntiDetection(defaults.antiDetection), {
     enabled: true, phraseTyping: true, curvedMouse: true, naturalCadence: true, minimalTouch: true,
@@ -80,31 +81,46 @@ test('macOS drag-copy truncation fallback and sharing=0 capture-free read/type/p
   t.mock.method(client, 'activateApp', async () => {})
   t.mock.method(client, 'ensureDragBinary', async () => {})
   const clickSpy = t.mock.method(client, 'clickComposer', async () => {})
-  const pasteSpy = t.mock.method(client, 'pasteIntoComposer', async () => {})
-  const typed = []
-  t.mock.method(client, 'typeIntoComposer', async (txt) => typed.push(txt))
-  t.mock.method(client, 'clearComposer', async () => {})
-  t.mock.method(client, 'pressReturn', async () => {})
-  t.mock.method(client, 'setClipboardImage', async () => {})
+  let draft = '发送前已有草稿'
+  const sent = []
   let sysClip = ''
+  const pasteSpy = t.mock.method(client, 'pasteIntoComposer', async () => { draft += sysClip })
+  const typed = []
+  t.mock.method(client, 'typeIntoComposer', async (txt) => { typed.push(txt); draft += txt })
+  t.mock.method(client, 'readComposerText', async (target) => client.isCaptureProtected(target) ? '' : draft)
+  const clear = t.mock.method(client, 'clearComposer', async () => { draft = '' })
+  const submit = t.mock.method(client, 'keystroke', async () => { sent.push(draft); draft = '' })
+  const lastSubmit = () => {
+    const [key, target] = submit.mock.calls.at(-1).arguments
+    return [key, target.id]
+  }
+  t.mock.method(client, 'setClipboardImage', async () => {})
   t.mock.method(client, 'setClipboard', async (v) => { sysClip = v })
   t.mock.method(client, 'readClipboardText', async () => sysClip)
   const forbidden = t.mock.method(client, 'withChatCapture', async () => { throw new Error('must not capture') })
   t.mock.method(client, 'runHelper', async () => '王五\n2026年11月26日 03:10\n@豆包 防截屏可读')
 
   assert.equal((await client.readVisible({ mode: 'auto' })).messages[0].sender, '王五')
+  pWin.sharing = 1
   assert.equal((await client.send('**收到**，没问题')).mode, 'type')
-  assert.equal((await client.send('连发不重点击输入框', { requireFront: true })).mode, 'type')
-  assert.equal(clickSpy.mock.callCount(), 1)
+  assert.deepEqual(lastSubmit(), ['key code 36', pWin.id])
+  pWin.sharing = 0
+  draft = '连发前留下的草稿'
+  assert.equal((await client.send('继续发送', { requireFront: true })).mode, 'type')
+  assert.deepEqual(sent, ['收到，没问题', '继续发送'])
+  assert.equal(clickSpy.mock.callCount(), 2)
+  assert.equal(clear.mock.callCount(), 2)
   assert.equal(pasteSpy.mock.callCount(), 0)
   assert.equal((await client.send('链接自动走粘贴 https://example.com', { requireFront: true })).mode, 'paste')
   assert.equal(pasteSpy.mock.callCount(), 1)
   client.privateChat = true
+  client.macCommandEnterToSend = true
   client.delayMin = 2
   client.delayMax = 3
   const privateReply = await client.send('这是本来会逐字输入的一条普通回复', { requireFront: true })
   assert.equal(privateReply.mode, 'paste')
   assert.equal(privateReply.delaySeconds, 0)
+  assert.deepEqual(lastSubmit(), ['key code 36 using command down', pWin.id])
   assert.equal(typed.length, 2)
 
   const dir = mkdtempSync(join(tmpdir(), 'dsh-img-'))
@@ -112,44 +128,52 @@ test('macOS drag-copy truncation fallback and sharing=0 capture-free read/type/p
   const img = join(dir, 'a.png')
   writeFileSync(img, Buffer.from('89504e470d0a1a0a', 'hex'))
   assert.equal((await client.sendImage(img)).kind, 'image')
+  assert.deepEqual(lastSubmit(), ['key code 36 using command down', pWin.id])
   assert.equal(forbidden.mock.callCount(), 0)
 })
 
-test('macOS send submits only after a native mention and matching draft are confirmed', async (t) => {
+test('macOS group mentions clear the draft and use either configured send key without reading it back', async (t) => {
   t.mock.property(process, 'platform', 'darwin')
-  const client = new MacOSWeChatClient({ expectedGroup: '测试群', replyDelayMinSeconds: 0, replyDelayMaxSeconds: 0 })
-  const window = { title: '测试群' }
-  let draft = ''
+  const client = new MacOSWeChatClient({ expectedGroup: '测试群', captureProtected: true, replyDelayMinSeconds: 0, replyDelayMaxSeconds: 0 })
+  const window = { id: 42, title: '测试群', x: 0, y: 30, sharing: 0 }
+  const submissions = []
+  let draft = '残留草稿'
   let clipboard = ''
-  let selection = 'selected'
   t.mock.method(client, 'prepareSend', async () => window)
-  t.mock.method(client, 'readComposerText', async () => '')
   t.mock.method(client, 'assertFrontChat', async () => {})
   t.mock.method(client, 'clickComposer', async () => {})
-  t.mock.method(client, 'keystroke', async () => { draft += '@' })
-  t.mock.method(client, 'typeIntoComposer', async (value) => { draft += value })
-  t.mock.method(client, 'setClipboard', async (value) => { clipboard = value })
-  t.mock.method(client, 'readClipboardText', async () => clipboard)
-  t.mock.method(client, 'pasteIntoComposer', async () => { draft += clipboard })
   t.mock.method(client, 'clearComposer', async () => { draft = '' })
-  const submit = t.mock.method(client, 'pressReturn', async () => { draft = '' })
-  t.mock.method(client, 'mentionAction', async (_window, action) => {
-    if (action === 'draft') return draft
-    if (selection === 'ambiguous') throw new Error('群成员候选存在同名')
-    if (selection === 'selected') draft += '\u2005'
+  t.mock.method(client, 'readComposerText', async () => assert.fail('must not read the draft'))
+  t.mock.method(client, 'readClipboardText', async () => assert.fail('must not read the clipboard'))
+  t.mock.method(client, 'typeIntoComposer', async (text) => { draft += text })
+  t.mock.method(client, 'setClipboard', async (text) => { clipboard = text })
+  t.mock.method(client, 'pasteIntoComposer', async () => { draft += clipboard })
+  t.mock.method(client, 'keystroke', async (keys) => {
+    if (keys === 'keystroke "@"') draft += '@'
+    else if (keys === 'key code 49') draft += ' '
+    else {
+      submissions.push([keys, draft])
+      draft = ''
+    }
+  })
+  t.mock.method(client, 'compileHelper', async () => true)
+  t.mock.method(client, 'runHelper', async (_bin, _tag, args) => {
+    assert.deepEqual(args, ['测试群', '0', '30', '42'])
+    if (!draft.endsWith('@测试成员')) return 'false\n'
+    draft += '\u2005'
+    return 'true\n'
   })
 
-  const outcome = await client.send('请看更新', { mentions: ['测试成员'] })
-  assert.equal(outcome.sent, '@测试成员 请看更新')
-  assert.equal(outcome.mode, 'mention')
-  assert.equal(submit.mock.callCount(), 1)
-  selection = 'ambiguous'
-  await assert.rejects(client.send('请看更新', { mentions: ['测试成员'] }), /同名/)
+  assert.equal((await client.send('看这里', { mentions: ['测试成员'] })).mode, 'mention')
+  client.macCommandEnterToSend = true
+  await client.send('看这里', { mentions: ['测试成员', '无候选'] })
+  assert.deepEqual(submissions, [
+    ['key code 36', '@测试成员\u2005看这里'],
+    ['key code 36 using command down', '@测试成员\u2005@无候选 看这里'],
+  ])
+  await assert.rejects(client.send('取消', { mentions: ['测试成员'], beforeSubmit() { throw new Error('取消发送') } }), /取消发送/)
   assert.equal(draft, '')
-  selection = 'plain-text'
-  await assert.rejects(client.send('请看更新', { mentions: ['测试成员'] }), /无法确认/)
-  assert.equal(submit.mock.callCount(), 1)
-  assert.equal(draft, '')
+  assert.equal(submissions.length, 2)
 })
 
 test('iLink restores inline, cached, partial and missing quotes without crossing peers', async (t) => {
@@ -197,7 +221,11 @@ test('panel API saves captureProtected and antiDetection settings and blocks /sc
   t.mock.property(process, 'platform', 'darwin')
   t.mock.method(MacOSWeChatClient.prototype, 'isRunning', async () => true)
   t.mock.method(MacOSWeChatClient.prototype, 'targetReadiness', async () => ({}))
-  t.mock.method(MacOSWeChatClient.prototype, 'hasCaptureProtectedWindow', async () => true)
+  let macClient
+  t.mock.method(MacOSWeChatClient.prototype, 'hasCaptureProtectedWindow', async function () {
+    macClient = this
+    return true
+  })
 
   const config = { agentDir: join(home, 'agent'), targets: [{ name: '测试群', mode: 'group' }] }
   let panel
@@ -220,9 +248,12 @@ test('panel API saves captureProtected and antiDetection settings and blocks /sc
 
   try {
     assert.equal((await call('/status')).payload.windowCaptureProtected, true)
-    const saved = await call('/settings', { captureProtected: true, antiDetection: { phraseTyping: false } })
+    assert.equal(macClient.macCommandEnterToSend, false)
+    const saved = await call('/settings', { captureProtected: true, macCommandEnterToSend: true, antiDetection: { phraseTyping: false } })
     assert.equal(saved.payload.settings.captureProtected, true)
     assert.equal(saved.payload.settings.antiDetection.phraseTyping, false)
+    assert.equal(saved.payload.settings.macCommandEnterToSend, true)
+    assert.equal(macClient.macCommandEnterToSend, true)
     assert.equal((await call('/screenshot', { targetId: saved.payload.settings.targets?.[0]?.id })).status, 409)
   } finally {
     for (const end of cleanup) end()
@@ -239,7 +270,7 @@ test('WindowsWeChatClient UIA/copy fallback, C# helper + WinRT OCR, and Windows 
     const client = new WindowsWeChatClient({ expectedGroup: '开发群', captureProtected: true, replyDelayMinSeconds: 0, replyDelayMaxSeconds: 0 })
     const dWin = { id: 1001, title: '开发群 (24)', className: 'mmui::ChatSingleWindow', x: 0, y: 0, width: 800, height: 640, onscreen: true, sharing: 1, frontmost: true }
     let uiaOk = true, front = dWin.title
-    t.mock.method(client, 'callHelper', async (args, opts) => {
+    const helper = t.mock.method(client, 'callHelper', async (args, opts) => {
       const cmd = args[0]
       if (cmd === 'windows') return { running: true, windows: [dWin] }
       if (cmd === 'front') return { isWeChat: Boolean(front), id: dWin.id, title: front }
@@ -253,6 +284,8 @@ test('WindowsWeChatClient UIA/copy fallback, C# helper + WinRT OCR, and Windows 
     uiaOk = false
     assert.equal((await client.readVisible({ mode: 'auto' })).source, 'copy')
     assert.equal((await client.send('搞定了')).mode, 'type')
+    assert.deepEqual(helper.mock.calls.map(({ arguments: [args] }) => args).filter(([cmd]) => cmd === 'composer-action')
+      .map((args) => args[7]), ['click', 'clear', 'enter'])
     front = '其他窗口'
     await assert.rejects(client.send('中止'), /窗口已切换/)
   } finally {

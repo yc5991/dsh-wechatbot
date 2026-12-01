@@ -87,6 +87,7 @@ window.__ModuleLoader__.load({
       .dshwb-recent-scroll > :first-child { border-top: 0; padding-top: 0; }
       .dshwb-recent-scroll > .dshwb-send-item + .dshwb-send-item { margin-top: 10px; }
       .dshwb-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .dshwb-activity-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .dshwb-metrics > div { padding: 8px; border-radius: 8px; background: var(--wb-bg); }
       .dshwb-metrics dt { color: var(--wb-muted); font-size: 12px; }
       .dshwb-metrics dd { margin: 0; font-size: 20px; font-weight: 650; }
@@ -153,6 +154,13 @@ window.__ModuleLoader__.load({
       [data-dsh-wechatbot] textarea { resize: vertical; }
       .dshwb-document-preview { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflow: auto; color: var(--wb-fg); background: var(--wb-bg); border: 1px solid var(--wb-border); border-radius: 8px; padding: 12px; margin: 8px 0 0; font-size: 13px; }
       .dshwb-document .dshwb-list-row { border: 0; padding: 0; }
+      .dshwb-history-group { border: 1px solid var(--wb-border); border-radius: 10px; min-width: 0; }
+      .dshwb-history-group > summary { padding: 10px 13px; cursor: pointer; overflow-wrap: anywhere; }
+      .dshwb-history-group > summary > span { margin-inline-start: 8px; }
+      .dshwb-history-group-content { padding: 0 13px 13px; }
+      .dshwb-history-session + .dshwb-history-session { border-top: 1px solid var(--wb-border); }
+      .dshwb-history-preview { max-height: 440px; overflow: auto; padding: 10px; background: var(--wb-bg); border-radius: 8px; }
+      .dshwb-history-message p { white-space: pre-wrap; overflow-wrap: anywhere; }
       .dshwb-switch { display: flex; align-items: center; gap: 8px; min-height: 32px; }
       .dshwb-save { position: sticky; bottom: 0; z-index: 1; background: var(--wb-surface); border-top: 1px solid var(--wb-border); padding: 10px 0 2px; }
       @media (max-width: 720px) {
@@ -166,6 +174,7 @@ window.__ModuleLoader__.load({
         .dshwb-target-row > .dshwb-actions:last-child { grid-column: 1 / -1; }
       }
       @container (max-width: 490px) {
+        .dshwb-activity-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .dshwb-setting-detail { padding-left: 14px; }
         .dshwb-setting-detail > .dshwb-fields:not(.dshwb-delay) { grid-template-columns: minmax(0, 1fr); }
       }
@@ -174,6 +183,15 @@ window.__ModuleLoader__.load({
     const cls = (name) => P + name.split(' ').join(' ' + P)
     const title = (text) => h('h3', null, text)
     const hint = (text) => h('p', { className: cls('muted') }, text)
+    const connectionLabel = (state) => ({
+      receiving: t('接收中', 'Receiving'), connecting: t('连接中', 'Connecting'),
+      reconnecting: t('重连中', 'Reconnecting'), rebind: t('需重新扫码', 'Rescan required'),
+      stopped: t('已停止', 'Stopped'), unbound: t('待扫码绑定', 'Awaiting setup'),
+    })[state]
+    const sendStatusLabel = (state) => ({
+      queued: t('已排队', 'Queued'), submitting: t('发送中', 'Sending'),
+      submitted: t('已提交', 'Submitted'), failed: t('失败', 'Failed'), unknown: t('结果未知', 'Unknown result'),
+    })[state]
     const actions = (...children) => h('div', { className: cls('actions') }, ...children)
     const button = (text, onClick, opts = {}) => h('button', {
       key: opts.key, type: opts.type || 'button', className: cls('btn'), onClick, disabled: opts.disabled,
@@ -313,7 +331,8 @@ window.__ModuleLoader__.load({
         setting('group-mentions', t('群聊 @ 成员', 'Mention group members'),
           t('允许在 macOS 桌面群聊中 @ 指定成员。', 'Allow mentions of selected members in macOS desktop groups.'), {
             toggle: 'groupMentionsEnabled', desktopOnly: true, platform: 'darwin',
-            help: t('发送时按群昵称在微信候选列表中选择成员，同名或找不到时会取消该条消息。', 'Select recipients by their exact group display name. The message is skipped if a name is missing or ambiguous.'),
+            help: t('输入完整群昵称，有候选时按 Enter 选中，未弹出候选时按普通文本发送。发送前会清空目标输入框。发送键可在「高级设置 → 桌面微信桥接」单独设置。',
+              'Enter the full group nickname. If the picker opens, Enter selects a result. Otherwise the nickname goes out as plain text. The bot clears the target draft first. Set the send key separately under Advanced settings → Desktop WeChat bridge.'),
           }),
         setting('reply-triggers', t('召唤与接话', 'Mentions and group replies'),
           t('设置召唤关键词、群聊接话频率及空 @ 等待时间。', 'Set mention keywords, group reply frequency, and the wait after an empty @.'), {
@@ -353,13 +372,14 @@ window.__ModuleLoader__.load({
       { id: 'persona', label: t('人格配置', 'Persona files'), items: [
         setting('agent', 'AGENT.md', t('定义机器人的职责和行为。', 'Define the bot’s role and behavior.')),
         setting('persona', 'PERSONA.md', t('设定机器人的身份、语气和表达风格。', 'Set the bot’s identity, tone, and writing style.')),
-        setting('memory', 'MEMORY.md', t('保存跨聊天共享的长期印象和经验。', 'Store long-term impressions and lessons shared across chats.')),
+        setting('memory', t('总记忆', 'Main memory'), t('保存长期印象和经验（MEMORY.md）。', 'Store long-term impressions and lessons in MEMORY.md.'), { filename: 'MEMORY.md' }),
       ] },
       { id: 'stickers', label: t('表情管理', 'Stickers'), desktopOnly: true, items: [
         setting('favorites', t('微信收藏表情', 'WeChat favorites'),
           t('同步收藏、自动标注和编辑每个表情的使用场景。', 'Sync favorites, auto-label them, and edit when to use each one.')),
       ] },
       { id: 'advanced', label: t('高级设置', 'Advanced'), items: [
+        setting('data-reset', t('插件数据', 'Plugin data'), t('清空运行数据并生成本地备份。', 'Clear runtime data and make a local backup.')),
         setting('startup', t('打开 DSH 时自动启动', 'Start automatically with DSH'),
           t('下次打开 DSH 时，启动已就绪的微信通道。', 'Start ready WeChat channels the next time DSH opens.'), {
             toggle: 'autoStart',
@@ -388,6 +408,12 @@ window.__ModuleLoader__.load({
           t('实验性功能，需要登录本机微信，可能导致官方风控', 'Experimental. Requires signing in to WeChat on this device and may trigger WeChat account restrictions.'), {
             toggle: 'desktopRpaEnabled',
             items: [
+              setting('mac-send-shortcut', t('⌘+Enter 发送', 'Send with ⌘+Enter'),
+                t('与 macOS 微信的发送快捷键保持一致。', 'Match the send shortcut configured in WeChat for macOS.'), {
+                  toggle: 'macCommandEnterToSend', platform: 'darwin',
+                  help: t('先在微信设置中选择 ⌘+Enter 发送，再开启此项。关闭时使用 Enter 发送。',
+                    'Set WeChat to send with ⌘+Enter before enabling this option. When off, the bot sends with Enter.'),
+                }),
               setting('capture-protected', t('防截屏模式', 'Capture-protected mode'),
                 t('只通过系统通知获取消息，适用于因微信风控而无法截图的桌面端。', 'Read messages only through system notifications when desktop WeChat blocks capture.'), {
                   toggle: 'captureProtected',
@@ -432,8 +458,10 @@ window.__ModuleLoader__.load({
       favorites: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-12 2c2 3 6 3 8 0M9 9h.01M15 9h.01',
       sessions: 'M7 5h13v14H7M4 8v8m6-7h7m-7 4h7',
       startup: 'M12 3v8m4-5a7 7 0 1 1-8 0',
+      'data-reset': 'M5 7h14m-11 0V5h8v2m-9 0v12h10V7m-7 3v6m4-6v6',
       workspace: 'M4 7h6l2 2h8v10H4V7Z',
       'desktop-bridge': 'M4 5h16v12H4zm4 15h8m-4-3v3',
+      'mac-send-shortcut': 'M20 6v8H5m4-4-4 4 4 4',
       'capture-protected': 'M12 4l7 3v5c0 4-3 6-7 8-4-2-7-4-7-8V7l7-3Zm-2 8 2 2 3-4',
       'desktop-interaction': 'M7 9a5 5 0 1 1 10 0v6a5 5 0 1 1-10 0zm5-5v6',
       document: 'M6 4h8l4 4v12H6V4Zm8 0v4h4m-9 4h6m-6 4h6',
@@ -563,6 +591,26 @@ window.__ModuleLoader__.load({
         h('div', { id: id + '-detail', className: cls('setting-detail'), hidden: !expanded }, children))
     }
 
+    function DataReset({ run, busy, canEdit, onReset }) {
+      const [confirm, setConfirm] = useState(false)
+      const [backup, setBackup] = useState(null)
+      return h('div', { className: cls('stack') },
+        hint(t('清空聊天配置、绑定凭证、记忆、表情和运行记录，并归档机器人会话。工作区文件和人格文件会保留。',
+          'Clear chat configuration, credentials, memory, stickers and runtime records, and archive bot sessions. Workspace and persona files are kept.')),
+        confirm ? actions(
+          button(t('取消', 'Cancel'), () => setConfirm(false), { disabled: busy }),
+          button(t('确认清空并备份', 'Confirm reset and back up'), async () => {
+            const result = await run('/data/reset', { confirm: true }, t('插件数据已清空，备份已保存', 'Plugin data cleared and backed up'))
+            if (result) {
+              setBackup(result.backupId)
+              setConfirm(false)
+              onReset()
+            }
+          }, { disabled: busy || !canEdit, tone: 'danger' }))
+          : actions(button(t('清空插件数据…', 'Clear plugin data…'), () => setConfirm(true), { disabled: busy || !canEdit, tone: 'danger' }),
+            backup && button(t('打开这次备份', 'Open this backup'), () => run('/data/reset/open', { backupId: backup }), { disabled: busy })))
+    }
+
     function Settings({ status, onSave, run, busy, drafts, setDrafts, selectedTarget, section, setSection, showDesktopRpa }) {
       const [expanded, setExpanded] = useState({})
       const [validation, setValidation] = useState('')
@@ -583,7 +631,7 @@ window.__ModuleLoader__.load({
       const captureProtected = Boolean(rawValue('captureProtected', 'boolean'))
       const sourceLocked = (item) => captureProtected && (item.captureDependent || item.id === 'notifications')
       const defaults = items.filter((item) => !sourceLocked(item)).flatMap((item) =>
-        item.items && !rawValue(item.toggle, 'boolean') ? itemFields({ ...item, items: [] }) : itemFields(item))
+        itemFields(item.items ? { ...item, items: rawValue(item.toggle, 'boolean') ? item.items.filter(visible) : [] } : item))
 
       const submit = (event) => {
         event.preventDefault()
@@ -630,8 +678,9 @@ window.__ModuleLoader__.load({
       }
 
       function renderDetail(item) {
+        if (item.id === 'data-reset') return h(DataReset, { run, busy, canEdit, onReset: () => setDrafts({}) })
         if (group.id === 'persona') {
-          return h(PersonaFile, { fileKey: item.id, name: item.label, available: status.documents?.[item.id],
+          return h(PersonaFile, { fileKey: item.id, name: item.filename || item.label, available: status.documents?.[item.id],
             draft: drafts['documents.' + item.id], canReplace: status.canEdit, busy,
             onReplace: (file) => update('documents.' + item.id, file) })
         }
@@ -642,7 +691,7 @@ window.__ModuleLoader__.load({
           item.help && hint(item.help),
           item.fields.length > 0 && h('div', { className: cls(item.id === 'send-delay' ? 'fields delay' : 'fields') },
             ...item.fields.map((child) => renderField(child, Boolean(disabled || (child.requires && !rawValue(child.requires, 'boolean')))))),
-          item.items && rawValue(item.toggle, 'boolean') && h('div', { className: cls('setting-list') }, ...item.items.map(renderItem)))
+          item.items && rawValue(item.toggle, 'boolean') && h('div', { className: cls('setting-list') }, ...item.items.filter(visible).map(renderItem)))
       }
 
       function renderItem(item) {
@@ -676,6 +725,61 @@ window.__ModuleLoader__.load({
             button(t('保存设置', 'Save settings'), undefined, { type: 'submit', tone: 'primary', disabled: !hasChanges || !canEdit }))))
     }
 
+    function StickerCalibration({ data, target, run, busy, onSave, onClose }) {
+      const items = data?.stickers ?? []
+      const [layout, setLayout] = useState(data?.layout ?? { spacing: 88 })
+      const [slots, setSlots] = useState(() => {
+        const count = Math.max(1, ...items.map((item) => item.slot || 0))
+        return Array.from({ length: count }, (_, index) => items.find((item) => item.slot === index + 1)?.id ?? '')
+      })
+      const [taking, setTaking] = useState('')
+      const anchors = [
+        ['toolbar', t('表情按钮', 'Sticker button')],
+        ['favorites', t('收藏标签', 'Favorites tab')],
+        ['first', t('左上角第一个表情', 'Top-left sticker')],
+      ]
+      async function takePoint(key) {
+        setTaking(key)
+        try {
+          const result = await run('/stickers/point', { targetId: target })
+          if (!result?.point) return
+          const { x, y, width, height } = result.point
+          setLayout((prev) => ({
+            ...(prev.width === width && prev.height === height ? prev : { spacing: prev.spacing }),
+            width, height, [key]: { x, y },
+          }))
+        } finally { setTaking('') }
+      }
+      return h('div', { className: cls('stack setting-block') },
+        hint(t('取点后有 3 秒切到目标聊天，把鼠标悬停在对应位置。记录首格前把收藏滚到顶部。',
+          'You have 3 seconds to switch to the target chat and hover over each point. Scroll to the top before recording the first sticker.')),
+        actions(...anchors.map(([key, label]) => button(
+          taking === key ? t('正在取点…', 'Reading pointer…') : label + (layout[key] ? t('（已记录）', ' (recorded)') : ''),
+          () => takePoint(key), { key, disabled: busy }))),
+        h('div', { className: cls('fields') },
+          h('label', { className: cls('field') }, t('首屏表情数量', 'Stickers on the first page'),
+            h('input', { type: 'number', min: 1, max: 25, disabled: busy, value: slots.length, onChange: (event) => {
+              const count = event.target.valueAsNumber
+              if (Number.isInteger(count) && count >= 1 && count <= 25) setSlots((prev) =>
+                Array.from({ length: count }, (_, index) => prev[index] ?? ''))
+            } })),
+          h('label', { className: cls('field') }, t('格距', 'Tile spacing'),
+            h('input', { type: 'number', min: 48, max: 140, disabled: busy, value: layout.spacing, onChange: (event) =>
+              setLayout({ ...layout, spacing: Number(event.target.value) }) }))),
+        hint(t('按微信首屏顺序绑定表情，每行五格。新建格子可在保存后手动标注。',
+          'Match the first-page order, with five tiles per row. New tiles can be labeled after saving.')),
+        h('div', { className: cls('fields') }, ...slots.map((id, index) =>
+          h('label', { key: index, className: cls('field') }, t('第 ', 'Tile ') + (index + 1) + t(' 格', ''),
+            h('select', { value: id, disabled: busy, onChange: (event) => setSlots((prev) =>
+              prev.map((value, position) => position === index ? event.target.value : value)) },
+            h('option', { value: '' }, t('新建表情', 'New sticker')),
+            ...items.map((row) => h('option', { key: row.id, value: row.id, disabled: slots.includes(row.id) && row.id !== id },
+              row.tags.join(' · ') || row.description || (row.slot ? t('原第 ', 'Previous tile ') + row.slot : row.id))))))),
+        actions(button(t('取消', 'Cancel'), onClose, { disabled: busy }),
+          button(t('保存首屏', 'Save first page'), () => onSave({ targetId: target, layout, slots: slots.map((id) => id || null) }),
+            { tone: 'primary', disabled: busy || !anchors.every(([key]) => layout[key]) || layout.spacing < 48 || layout.spacing > 140 })))
+    }
+
     function Stickers({ status, run, busy, selectedTarget }) {
       const [data, setData] = useState(null)
       const [error, setError] = useState('')
@@ -685,6 +789,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [tag, setTag] = useState('')
       const [view, setView] = useState('available')
+      const [calibrating, setCalibrating] = useState(false)
       useEffect(() => {
         const active = new AbortController()
         let timer
@@ -709,9 +814,10 @@ window.__ModuleLoader__.load({
       const items = data?.stickers ?? []
       const targetObj = status.targets.find((item) => item.id === target)
       const targetCanSend = Boolean(targetObj && (targetObj.mode === 'clawbot' ? targetObj.ready : status.connected))
+      const canSyncFavorites = Boolean(targetObj && targetObj.mode !== 'clawbot' && status.connected)
       const captureBlocked = Boolean(status.settings?.captureProtected || targetObj?.windowCaptureProtected)
-      const canSyncFavorites = Boolean(targetObj && targetObj.mode !== 'clawbot' && status.connected && !captureBlocked)
-      const unlabeled = items.some((row) => row.available && !row.source)
+      const unlabeled = items.some((row) => row.available && row.thumbnail && !row.source)
+      const canSend = (row) => targetCanSend && row.available && (targetObj?.mode === 'clawbot' ? row.thumbnail : row.calibrated)
       const normalize = (value) => String(value ?? '').normalize('NFKC').trim().toLocaleLowerCase()
       const tags = new Map()
       for (const row of items) {
@@ -725,20 +831,30 @@ window.__ModuleLoader__.load({
       const close = () => setConfirm(null)
       return h('div', { className: cls('stack') },
         actions(
-            h('select', { 'aria-label': t('操作聊天', 'Chat for sticker operations'), value: target, onChange: (event) => { setTarget(event.target.value); close() } },
+            h('select', { 'aria-label': t('操作聊天', 'Chat for sticker operations'), value: target, disabled: busy,
+              onChange: (event) => { setTarget(event.target.value); setCalibrating(false); close() } },
               h('option', { value: '' }, t('选择聊天', 'Choose a chat')),
               ...status.targets.map((chat) => h('option', { key: chat.id, value: chat.id }, chat.name))),
-            button(t('获取全部收藏表情', 'Get all favorites'), () => runSticker('/stickers/sync', { targetId: target }, t('收藏已更新', 'Favorites updated')),
-              { disabled: busy || !canSyncFavorites }),
+            button(data?.layout ? t('刷新收藏首屏', 'Refresh first page') : t('获取收藏首屏', 'Get first page'),
+              async () => {
+                if (await runSticker('/stickers/sync', { targetId: target }, t('收藏首屏已更新', 'First page updated'))) setCalibrating(false)
+              }, { tone: 'primary', disabled: busy || !canSyncFavorites || captureBlocked }),
             button(t('自动标注', 'Auto-label'), () => runSticker('/stickers/auto-label', {}, t('正在使用 DSH 标注', 'Labeling with DSH')),
-              { disabled: busy || !unlabeled || job?.state === 'running' })),
+              { disabled: busy || !unlabeled || job?.state === 'running' }),
+            button(t('手动校准', 'Calibrate manually'), () => setCalibrating(!calibrating), { disabled: busy || !canSyncFavorites })),
         error && h('p', { role: 'alert', className: cls('error') }, error),
-        targetObj?.mode !== 'clawbot' && captureBlocked && hint(t('当前截图不可用，无法采集微信收藏表情。', 'Screen capture is unavailable for this chat.')),
+        canSyncFavorites && captureBlocked && hint(t('当前无法截图，仍可发送已校准的表情，也可手动校准。自动获取需允许截图。',
+          'Cached stickers can still be sent and calibrated manually. Automatic collection requires screen capture.')),
+        calibrating && canSyncFavorites && h(StickerCalibration, { data, target, run, busy,
+          onClose: () => setCalibrating(false), onSave: async (fields) => {
+            if (await runSticker('/stickers/calibrate', fields, t('收藏首屏已保存', 'First page saved'))) setCalibrating(false)
+          } }),
         job?.state === 'running' && h('p', { role: 'status' }, t('标注进度 ', 'Labeling ') + job.processed + ' / ' + job.total),
         job?.state === 'done' && hint(t('已更新标注 ', 'Updated labels ') + job.updated),
         job?.state === 'error' && h('p', { role: 'alert', className: cls('error') }, job.error),
-        data?.needsRescan ? hint(t('旧表情库已迁移。请重新获取收藏确认可用表情，原有标注可在「全部表情」查看。', 'The old library has migrated. Scan favorites again to confirm availability. Previous labels are under All stickers.'))
-          : data?.scannedAt && !data.complete && hint(t('本次只获取到部分收藏，可以再次同步。', 'Only part of the library was scanned.')),
+        !calibrating && (data?.layout
+          ? hint(t('发送时直接点击首屏格子。收藏顺序变更后，点击「刷新收藏首屏」。', 'Sending clicks a first-page tile. Refresh the first page when favorites change order.'))
+          : hint(t('自动获取会识别收藏首屏的表情和位置。发送使用已缓存的坐标，全程无需截图。', 'Collection identifies first-page stickers and their positions. Sending uses cached positions without screen capture.'))),
         items.length > 0 && h('div', { className: cls('toolbar') },
           actions(
             h('input', { type: 'search', value: query, 'aria-label': t('搜索收藏表情', 'Search favorite stickers'),
@@ -757,7 +873,9 @@ window.__ModuleLoader__.load({
         items.length > 0 && !visible.length && hint(t('没有符合筛选条件的表情', 'No stickers match these filters')),
         h('div', { className: cls('sticker-grid') }, ...visible.map((row) =>
           h('article', { className: cls('sticker-cell'), key: row.id },
-            h('img', { src: row.thumbnail, alt: row.tags.join('、') || t('收藏表情', 'Favorite sticker'), loading: 'lazy' }),
+            row.thumbnail
+              ? h('img', { src: row.thumbnail, alt: row.tags.join('、') || t('收藏表情', 'Favorite sticker'), loading: 'lazy' })
+              : h('div', { className: cls('muted') }, row.slot ? t('首屏第 ', 'Tile ') + row.slot + t(' 格', '') : t('暂无缩略图', 'No thumbnail')),
             edit?.id === row.id ? h('div', { className: cls('stack') },
               h('label', { className: cls('field') }, t('表情标签', 'Tags'),
                 h('input', { value: edit.tags, onChange: (event) => setEdit({ ...edit, tags: event.target.value }) })),
@@ -770,7 +888,7 @@ window.__ModuleLoader__.load({
               : h('div', { className: cls('stack') },
                 h('strong', null, row.tags.join(' · ') || t('待标注', 'Unlabeled')),
                 row.description && h('p', null, row.description),
-                !row.available && hint(t('本次收藏中未找到', 'Unavailable in favorites')),
+                !row.available && hint(t('未绑定首屏格子', 'No first-page tile assigned')),
                 confirm?.id === row.id ? h('div', { className: cls('stack') },
                   hint(confirm.action === 'remove' ? t('删除插件里的表情和标注。微信收藏仍会保留。', 'Remove the local sticker and label. It stays in WeChat favorites.')
                     : t('发送到所选聊天', 'Send to the selected chat')),
@@ -780,17 +898,79 @@ window.__ModuleLoader__.load({
                         ? await runSticker('/stickers/remove', { id: row.id }, t('表情已删除', 'Sticker removed'))
                         : await run('/stickers/send', { id: row.id, targetId: target }, t('表情已提交给微信', 'Sticker submitted to WeChat'))
                       if (result) { close(); if (confirm.action === 'remove') setTag('') }
-                    }, { tone: 'danger', disabled: busy || (confirm.action === 'send' && !targetCanSend) })))
+                    }, { tone: 'danger', disabled: busy || (confirm.action === 'send' && !canSend(row)) })))
                   : actions(
                     button(t('编辑标注', 'Edit label'), () => { close(); setEdit({ id: row.id, tags: row.tags.join('，'), description: row.description }) }, { disabled: busy }),
-                    button(t('发送…', 'Send…'), () => setConfirm({ id: row.id, action: 'send' }), { disabled: busy || !row.available || !targetCanSend }),
+                    button(t('发送…', 'Send…'), () => setConfirm({ id: row.id, action: 'send' }), { disabled: busy || !canSend(row) }),
                     button(t('删除…', 'Delete…'), () => setConfirm({ id: row.id, action: 'remove' }), { disabled: busy, tone: 'danger' })))))))
+    }
+
+    function ConversationPreview({ sessionId }) {
+      const [data, setData] = useState(null)
+      const [error, setError] = useState('')
+      const [loading, setLoading] = useState(true)
+      async function load(beforeSeq, signal) {
+        setLoading(true)
+        setError('')
+        try {
+          const params = new URLSearchParams({ sessionId })
+          if (beforeSeq !== undefined) params.set('beforeSeq', beforeSeq)
+          const page = await request('/sessions/content?' + params, { signal })
+          if (!signal?.aborted) setData((previous) => ({
+            ...page, messages: [...page.messages, ...(beforeSeq === undefined ? [] : previous?.messages || [])],
+          }))
+        } catch (failure) {
+          if (!signal?.aborted) setError(failure.message)
+        } finally { if (!signal?.aborted) setLoading(false) }
+      }
+      useEffect(() => {
+        const active = new AbortController()
+        load(undefined, active.signal)
+        return () => active.abort()
+      }, [sessionId])
+      return h('div', { className: cls('history-preview stack'), 'aria-busy': loading },
+        error && h('p', { role: 'alert', className: cls('error') }, error),
+        data?.beforeSeq !== undefined && button(t('加载更早消息', 'Load older messages'), () => load(data.beforeSeq), { disabled: loading }),
+        data?.messages.length === 0 && hint(t('这页暂无可预览的文字消息。', 'There are no text messages on this page.')),
+        ...((data?.messages ?? []).map((message) => h('div', { key: message.seq, className: cls('history-message') },
+          h('strong', null, message.role === 'user' ? t('收到的消息', 'Incoming message') : t('机器人回复', 'Bot reply')),
+          h('p', null, message.text)))),
+        loading && hint(t('正在读取会话…', 'Loading conversation…')))
+    }
+
+    function ChatMemory({ chatId, run, busy }) {
+      const [open, setOpen] = useState(false)
+      const [text, setText] = useState(null)
+      const [error, setError] = useState('')
+      const [confirm, setConfirm] = useState(false)
+      useEffect(() => {
+        if (!open) return
+        const active = new AbortController()
+        request('/sessions/memory?' + new URLSearchParams({ chatId }), { signal: active.signal })
+          .then((result) => { if (!active.signal.aborted) { setText(result.text); setError('') } })
+          .catch((failure) => { if (!active.signal.aborted) setError(failure.message) })
+        return () => active.abort()
+      }, [open, chatId])
+      return h('div', { className: cls('stack') },
+        h('div', { className: cls('toolbar') }, h('h4', null, t('聊天记忆文件', 'Chat memory file')),
+          actions(button(open ? t('收起记忆', 'Hide memory') : t('查看记忆', 'View memory'), () => { setOpen(!open); setConfirm(false) }),
+            open && text !== null && button(t('清空…', 'Clear…'), () => setConfirm(true), { disabled: busy, tone: 'danger' }))),
+        open && error && h('p', { role: 'alert', className: cls('error') }, error),
+        open && text !== null && h('pre', { className: cls('document-preview'), tabIndex: 0 }, text),
+        open && !error && text === null && hint(t('正在读取记忆…', 'Loading memory…')),
+        confirm && actions(hint(t('清空这个聊天的近期、工作和约定记忆。', 'Clear recent, work, and agreement notes for this chat.')),
+          button(t('取消', 'Cancel'), () => setConfirm(false), { disabled: busy }),
+          button(t('确认清空', 'Confirm clear'), async () => {
+            const result = await run('/sessions/memory', { chatId, confirm: true }, t('这份聊天记忆已清空', 'Chat memory cleared'))
+            if (result) { setText(result.text); setConfirm(false) }
+          }, { disabled: busy, tone: 'danger' })))
     }
 
     function Activity({ run, busy }) {
       const [data, setData] = useState(null)
       const [error, setError] = useState('')
       const [pending, setPending] = useState(null)
+      const [preview, setPreview] = useState(null)
       const [filter, setFilter] = useState('')
       const [workspaceFilter, setWorkspaceFilter] = useState('')
       const [modeFilter, setModeFilter] = useState('')
@@ -808,53 +988,70 @@ window.__ModuleLoader__.load({
           ? t('已安排退出后删除', 'Scheduled for deletion after exit') : t('会话状态已更新', 'Session updated'))
         if (!result) return
         setPending(null)
+        if (action === 'delete' && preview === sessionId) setPreview(null)
         await load()
       }
-      const names = [...new Set(data?.sessions.map((row) => row.targetName).filter(Boolean))]
+      const groups = new Map((data?.chats ?? []).map((chat) => [chat.id, { ...chat, sessions: [] }]))
       const paths = [...new Set(data?.sessions.map((row) => row.workspacePath).filter(Boolean))]
-      const rows = (data?.sessions ?? []).filter((row) => (!filter || (row.targetName || 'unassigned') === filter)
-        && (!workspaceFilter || row.workspacePath === workspaceFilter) && (!modeFilter || row.adminMode === modeFilter))
+      for (const row of data?.sessions ?? []) {
+        const id = row.targetId || 'unassigned'
+        if (!groups.has(id)) groups.set(id, { id, name: row.targetName, sessions: [] })
+        groups.get(id).sessions.push(row)
+      }
       const stages = { preparing: t('准备失败', 'Preparation failed'), waiting: t('待退出后删除', 'Pending application exit'),
         purged: t('已清理，待核对', 'Purged, awaiting verification'), verified: t('已彻底删除', 'Permanently deleted') }
+      const modeLabels = {
+        assistant: t('个人助理', 'Personal assistant'),
+        developer: t('开发者直连', 'Developer direct'),
+        task: t('后台任务', 'Background task'),
+      }
+      const groupName = (group) => group.name || t('未关联聊天', 'Unassigned chat')
+      const shownGroups = [...groups.values()].filter((group) => !filter || group.id === filter)
       return h('section', { className: cls('card stack') },
-        h('div', { className: cls('toolbar') }, title(t('会话记录管理', 'Session records')),
+        h('div', { className: cls('toolbar') }, title(t('会话记忆', 'Conversation memory')),
           actions(
             h('select', { 'aria-label': t('按聊天筛选', 'Filter by chat'), value: filter, onChange: (event) => setFilter(event.target.value) },
               h('option', { value: '' }, t('全部聊天', 'All chats')),
-              ...names.map((name) => h('option', { key: name, value: name }, name)),
-              h('option', { value: 'unassigned' }, t('未关联聊天', 'Unassigned chat'))),
+              ...[...groups.values()].map((group) => h('option', { key: group.id, value: group.id }, groupName(group)))),
             paths.length > 1 && h('select', { 'aria-label': t('按工作区筛选', 'Filter by workspace'), value: workspaceFilter,
               onChange: (event) => setWorkspaceFilter(event.target.value) },
-            h('option', { value: '' }, t('全部工作区', 'All workspaces')),
-            ...paths.map((path) => h('option', { key: path, value: path }, path))),
+              h('option', { value: '' }, t('全部工作区', 'All workspaces')),
+              ...paths.map((path) => h('option', { key: path, value: path }, path))),
             data?.sessions.some((row) => row.adminMode) && h('select', { 'aria-label': t('按会话模式筛选', 'Filter by mode'), value: modeFilter,
               onChange: (event) => setModeFilter(event.target.value) },
-            h('option', { value: '' }, t('全部会话模式', 'All session modes')),
-            h('option', { value: 'assistant' }, t('个人助理', 'Personal assistant')),
-            h('option', { value: 'developer' }, t('开发者直连', 'Developer direct')),
-            h('option', { value: 'task' }, t('后台任务', 'Background task'))),
+              h('option', { value: '' }, t('全部会话模式', 'All session modes')),
+              ...Object.entries(modeLabels).map(([id, label]) => h('option', { key: id, value: id }, label))),
             button(t('刷新', 'Refresh'), () => load(), { disabled: busy }))),
         error && h('p', { role: 'alert', className: cls('error') }, error),
-        data && !rows.length && hint(t('暂无会话记录', 'No session records')),
-        h('div', { className: cls('list') }, ...rows.map((row) => h('div', { key: row.sessionId, className: cls('list-row') },
-          h('div', null, h('strong', null, row.targetName || t('未关联聊天', 'Unassigned chat')),
-            hint((row.createdAt ? new Date(row.createdAt).toLocaleString() : row.sessionId) + ' · ' +
-              (row.archived ? t('已归档', 'Archived') : t('未归档', 'Active'))),
-            row.adminMode && hint(({
-              assistant: t('个人助理', 'Personal assistant'),
-              developer: t('开发者直连', 'Developer direct'),
-              task: t('后台任务', 'Background task'),
-            }[row.adminMode] || row.adminMode)
-              + ' · ' + row.workspacePath)),
-          pending === row.sessionId ? actions(hint(t('退出 DSH 后将永久删除这段会话。', 'This session will be permanently deleted after DSH exits.')),
-            button(t('取消', 'Cancel'), () => setPending(null), { disabled: busy }),
-            button(t('确认删除', 'Confirm deletion'), () => change('delete', row.sessionId), { tone: 'danger', disabled: busy }))
-            : actions(button(row.archived ? t('恢复', 'Restore') : t('归档', 'Archive'),
-              () => change(row.archived ? 'restore' : 'archive', row.sessionId), { disabled: busy }),
-            button(t('彻底删除…', 'Delete permanently…'), () => setPending(row.sessionId), { disabled: busy || !data?.canDelete, tone: 'danger' }))))),
+        data && !shownGroups.length && hint(t('暂无聊天或会话记录', 'No chats or session records')),
+        ...shownGroups.map((group) => {
+          const sessions = group.sessions.filter((row) => (!workspaceFilter || row.workspacePath === workspaceFilter)
+            && (!modeFilter || row.adminMode === modeFilter))
+          return h('details', { key: group.id, className: cls('history-group') },
+            h('summary', null, h('strong', null, groupName(group)), h('span', { className: cls('muted') },
+              sessions.length + t(' 段会话', ' sessions'))),
+            h('div', { className: cls('stack history-group-content') },
+              h('h4', null, t('会话内容', 'Conversations')),
+              !sessions.length && hint(t('暂无符合筛选的会话', 'No sessions match these filters')),
+              h('div', { className: cls('list') }, ...sessions.map((row) => h('div', { key: row.sessionId, className: cls('history-session') },
+                h('div', { className: cls('list-row') },
+                  h('div', null, h('strong', null, row.title || (row.createdAt ? new Date(row.createdAt).toLocaleString() : row.sessionId)),
+                    hint([row.createdAt && new Date(row.createdAt).toLocaleString(), row.archived ? t('已归档', 'Archived') : t('未归档', 'Active'),
+                      row.adminMode && modeLabels[row.adminMode], row.workspacePath].filter(Boolean).join(' · '))),
+                  pending === row.sessionId ? actions(hint(t('退出 DSH 后将永久删除这段会话。', 'This session will be permanently deleted after DSH exits.')),
+                    button(t('取消', 'Cancel'), () => setPending(null), { disabled: busy }),
+                    button(t('确认删除', 'Confirm deletion'), () => change('delete', row.sessionId), { tone: 'danger', disabled: busy }))
+                    : actions(button(preview === row.sessionId ? t('收起内容', 'Hide messages') : t('查看内容', 'View messages'),
+                      () => setPreview(preview === row.sessionId ? null : row.sessionId)),
+                    button(row.archived ? t('恢复', 'Restore') : t('归档', 'Archive'),
+                      () => change(row.archived ? 'restore' : 'archive', row.sessionId), { disabled: busy }),
+                    button(t('彻底删除…', 'Delete permanently…'), () => setPending(row.sessionId), { disabled: busy || !data?.canDelete, tone: 'danger' }))),
+                preview === row.sessionId && h(ConversationPreview, { key: row.sessionId, sessionId: row.sessionId })))),
+              /^[a-f0-9]{20}$/.test(group.id) && h(ChatMemory, { chatId: group.id, run, busy })))
+        }),
         ...(data?.deletions ?? []).map((row) => h('div', { key: row.id, className: cls('list-row') },
           h('span', null, row.targetName || row.id), h('span', { role: 'status' }, stages[row.stage] ?? row.stage),
-          row.error && h('span', { className: cls('error') }, row.error))))
+          row.error && h('span', { className: cls('error'), role: 'alert' }, row.error))))
     }
 
     function Targets({ status, selected, select, run, busy, showDesktopRpa }) {
@@ -868,12 +1065,13 @@ window.__ModuleLoader__.load({
       const [verifyCode, setVerifyCode] = useState('')
       const [error, setError] = useState('')
       const qrMetaRef = useRef({ label: '', role: 'chat', workspacePath: '', targetIndex: null })
-      const rows = draft ?? status.targets
+      const rows = draft ?? status.targets.map((row) => row.role === 'admin'
+        ? { ...row, workspacePath: row.configuredWorkspacePath ?? row.workspacePath } : row)
       const targetCount = rows.length + Math.max(0, (status.configuredTargetCount ?? status.targets.length) - status.targets.length)
-      const serializeTargets = (list) => list.map(({ name: itemName, mode: itemMode, accountId, userId, role, workspacePath }) =>
+      const serializeTargets = (list) => list.map(({ name: itemName, mode: itemMode, accountId, userId, role, workspacePath, displayName }) =>
         itemMode === 'clawbot'
           ? { name: itemName, mode: 'clawbot', accountId, role: role || 'chat', ...(workspacePath ? { workspacePath } : {}), ...(userId ? { userId } : {}) }
-          : { name: itemName, mode: itemMode })
+          : { name: itemName, mode: itemMode, ...(displayName ? { displayName } : {}) })
       const defaultClawbotName = () => {
         const base = t('官方私聊', 'ClawBot 私聊')
         if (!rows.some((r) => r.name === base)) return base
@@ -948,7 +1146,7 @@ window.__ModuleLoader__.load({
             setQr((prev) => (prev && prev.sessionKey === next.sessionKey ? { ...prev, ...next } : prev))
             if (next.connected && next.accountId) {
               const { label, role, workspacePath, targetIndex } = qrMetaRef.current
-              const baseRows = draft ?? status.targets
+              const baseRows = rows
               const finalName = (label || '').trim() || defaultClawbotName()
               const nextRows = targetIndex != null
                 ? baseRows.map((row, idx) => idx === targetIndex
@@ -986,7 +1184,7 @@ window.__ModuleLoader__.load({
           const live = status.targets.find((item) => item.id === row.id)
           const isClawbot = row.mode === 'clawbot'
           const readyLabel = isClawbot
-            ? (live?.tokenStale ? t('凭证过期', 'Token expired') : live?.ready ? t('就绪', 'Ready') : t('未就绪', 'Not ready'))
+            ? (connectionLabel(live?.connection) || t('未就绪', 'Not ready'))
             : (live?.ready ? t('就绪', 'Ready') : t('未就绪', 'Not ready'))
           return h('div', { className: cls('list-row target-row'), key: row.id ?? index },
             row.editing ? actions(
@@ -1003,11 +1201,14 @@ window.__ModuleLoader__.load({
                     value: row.workspacePath || '',
                     onChange: (event) => edit(index, { workspacePath: event.target.value }),
                   }))
-                : modeSelect(row.mode, (value) => edit(index, { mode: value })))
+                : actions(
+                  modeSelect(row.mode, (value) => edit(index, { mode: value })),
+                  h('input', { 'aria-label': t('显示名称', 'Display name'), placeholder: t('显示名称（可选）', 'Display name (optional)'),
+                    value: row.displayName || '', onChange: (event) => edit(index, { displayName: event.target.value }) })))
               : h('div', { className: cls('target-name') },
-                button(row.name + '【' + modeBadge(row) + '】', () => select(row.id),
+                button((row.displayName || row.name) + '【' + modeBadge(row) + '】', () => select(row.id),
                   { disabled: !live, pressed: selected === row.id }),
-                h('span', { className: cls('status'), 'data-ready': String(Boolean(live?.ready)) }, readyLabel),
+                h('span', { className: cls('status'), 'data-ready': String(isClawbot ? live?.connection === 'receiving' : Boolean(live?.ready)) }, readyLabel),
                 isClawbot && live?.role === 'admin' && hint(live.devMode ? t('开发者直连', 'Dev mode') : (live.windowActive ? t('24h 推送可用', '24h active') : t('发消息激活 24h 窗口', 'Msg to activate 24h')))),
             hint(t('待处理 ', 'Pending ') + (live?.pending ?? 0)),
             actions(
@@ -1085,12 +1286,15 @@ window.__ModuleLoader__.load({
     }
 
     function DirectConnection({ targets }) {
-      const ready = targets.filter((chat) => chat.ready).length
+      const ready = targets.filter((chat) => chat.connection === 'receiving').length
       const stale = targets.filter((chat) => chat.tokenStale).length
       const connected = targets.length > 0 && ready === targets.length
       const state = !targets.length ? t('待扫码绑定', 'Awaiting setup')
-        : connected ? t('已就绪', 'Ready') : stale ? t('需要重新扫码', 'QR sign-in required') : t('待就绪', 'Not ready')
-      const metrics = [[t('已绑定', 'Linked'), targets.length], [t('已就绪', 'Ready'), ready], [t('待重绑', 'Needs relinking'), stale]]
+        : connected ? t('接收中', 'Receiving') : stale ? t('需要重新扫码', 'QR sign-in required')
+          : targets.some((chat) => chat.connection === 'reconnecting') ? t('部分连接重试中', 'Some connections are retrying')
+            : targets.some((chat) => chat.connection === 'connecting') ? t('连接中', 'Connecting')
+              : ready ? t('部分接收中', 'Some channels receiving') : t('已停止', 'Stopped')
+      const metrics = [[t('已绑定', 'Linked'), targets.length], [t('接收中', 'Receiving'), ready], [t('待重绑', 'Needs relinking'), stale]]
       return h('section', { className: cls('card overview-card') },
         h('div', { className: cls('toolbar overview-title') }, title(t('私聊连接', 'Private chat connection')),
           h('span', { className: cls('status'), 'data-ready': String(connected) }, state)),
@@ -1105,23 +1309,25 @@ window.__ModuleLoader__.load({
       const target = status.targets.find((item) => item.id === selected)
         ?? status.targets.find((item) => item.ready) ?? status.targets[0]
       const totals = [[t('今日收到', 'Received today'), status.totals.received],
-        [t('发送提交', 'Submitted'), status.totals.submitted], [t('发送失败', 'Failed'), status.totals.failed]]
+        [t('发送提交', 'Submitted'), status.totals.submitted], [t('发送失败', 'Failed'), status.totals.failed],
+        [t('结果未知', 'Unknown result'), status.totals.unknown ?? 0]]
       const recentTitle = t('最近发言', 'Recent sends')
       return h('div', { className: cls('grid') },
         h('section', { className: cls('card overview-card') },
           h('div', { className: cls('overview-title') }, title(t('运行概况', 'Activity overview'))),
-          h('dl', { className: cls('metrics') }, ...totals.map(([label, value]) =>
+          h('dl', { className: cls('metrics activity-metrics') }, ...totals.map(([label, value]) =>
             h('div', { key: label }, h('dt', null, label), h('dd', null, value)))),
           h('section', { className: cls('recent-sends') },
             h('h4', null, recentTitle),
             h('div', { className: cls('recent-scroll'), role: 'region', 'aria-label': recentTitle,
               tabIndex: status.recentSends.length ? 0 : undefined },
               !status.recentSends.length && hint(t('暂无发送记录', 'No recent sends')),
-              ...status.recentSends.map((row, index) => h('div', { key: row.at + '-' + index, className: cls('send-item') },
+              ...status.recentSends.map((row, index) => h('div', { key: row.id || row.at + '-' + index, className: cls('send-item') },
                 h('div', { className: cls('toolbar') }, h('strong', null, row.targetName),
-                  h('time', { dateTime: new Date(row.at).toISOString() }, new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))),
+                  actions(sendStatusLabel(row.status) && h('span', { className: cls('muted') }, sendStatusLabel(row.status)),
+                    h('time', { dateTime: new Date(row.at).toISOString() }, new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })))),
                 row.thumbnail && h('img', { src: row.thumbnail, alt: row.content }),
-                h('p', null, row.content)))))),
+                row.content && h('p', null, row.content)))))),
         showDesktopRpa ? h(Preview, {
             key: (target?.id ?? 'main') + ':' + status.connected,
             connected: status.connected,
@@ -1210,7 +1416,7 @@ window.__ModuleLoader__.load({
       const nav = [
         ['overview', t('概览', 'Overview')],
         ['settings', t('机器人设置', 'Bot settings')],
-        ['activity', t('会话记录管理', 'Session records')],
+        ['activity', t('会话记忆', 'Conversation memory')],
       ]
       return h('div', { 'data-dsh-wechatbot': true },
         h('style', null, css),

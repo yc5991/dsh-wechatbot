@@ -1510,6 +1510,13 @@ public static class Program
                 CmdStickerInteract(mode, args);
                 return 0;
             }
+            if (mode == "sticker-cursor")
+            {
+                POINT cursor;
+                if (!GetCursorPos(out cursor)) return 2;
+                WriteJson(new Dictionary<string, object> { { "x", cursor.X }, { "y", cursor.Y } });
+                return 0;
+            }
             if (mode == "toolbar" || mode == "favorites" || mode == "sticker" || mode == "grid")
             {
                 Raster raster = Raster.Load(args[1]);

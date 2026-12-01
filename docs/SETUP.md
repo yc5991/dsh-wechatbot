@@ -28,7 +28,6 @@
 ~/.dsh/dsh-wechatbot/agent/
 ├── PERSONA.md     它是谁
 ├── AGENT.md       它该做什么
-├── ANTI_AI_STYLE.md  额外的说话风格（可选）
 └── MEMORY.md      它记得什么（自动写）
 ```
 
@@ -36,9 +35,7 @@
 |---|---|
 | 用通用模板 | 什么都不做，就是一个普通的群成员 |
 | 用现成角色 | `cp agent/examples/dafeiyu/*.md ~/.dsh/dsh-wechatbot/agent/` |
-| 自定义 | 直接改 `PERSONA.md` 和 `AGENT.md`，想加别的风格文档就丢同名的 `.md` 进去 |
-
-在「会话与诊断」点击「读取诊断」，核对首轮和后续轮的字数。人设和职责随每段会话的首轮一起提交。
+| 自定义 | 在「机器人设置 → 人格配置」编辑 `PERSONA.md` 和 `AGENT.md` |
 
 ## 第四步：试读
 
@@ -76,7 +73,7 @@ wechat_send(messages=["测试"])
 
 ### 会话怎么管
 
-在面板的「会话与诊断」查看、归档、恢复或永久删除机器人会话。
+在面板的「会话记忆」按聊天查看会话内容和记忆文件，也可归档、恢复或永久删除机器人会话。
 
 侧边栏里这些会话都在 `dsh-wechatbot` 工作区下，标题是「群名 · 时间」。
 一段对话静默超过 `archiveAfterMinutes`（默认 5 分钟）后会自动收尾归档。
@@ -122,5 +119,5 @@ wechat_send(messages=["测试"])
 ## 下一步
 
 - 改人设：编辑 `~/.dsh/dsh-wechatbot/agent/PERSONA.md`
-- 调风格：`AGENT.md` 管职责与行为，`ANTI_AI_STYLE.md` 管说话方式
+- 调风格：`AGENT.md` 管职责与行为，`PERSONA.md` 管人格与说话方式
 - 看记忆：打开人设与记忆目录里的 `MEMORY.md`

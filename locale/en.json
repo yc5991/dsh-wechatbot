@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "WeChat Bot",
-    "description": "Connect to private WeChat chats through the official iLink protocol and run a WeChat bot in DSH.",
+    "description": "Connect to private WeChat chats through the official iLink protocol and run a WeChat bot in DSH. macOS desktop groups support mentions, with Enter or ⌘+Enter as the send key.",
     "detail": "docs/PANEL.md"
   }
 }
