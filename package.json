@@ -49,6 +49,13 @@
     }
   },
   "license": "MIT",
+  "scripts": {
+    "doctor": "pwsh -NoProfile -STA -File scripts/doctor.ps1",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
   },

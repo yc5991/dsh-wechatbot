@@ -1,5 +1,9 @@
 # 微信机器人（dsh-wechatbot）
 
+[English](README.en.md)
+
+Windows 安装 PowerShell 7 后，可在仓库运行 `npm run doctor`。自检读取微信主窗口、UI Automation、OCR 语言包和剪贴板可用状态，只输出检查结果。iLink 私聊可单独使用。
+
 通过微信官方 iLink 协议连接微信私聊，在 DSH 中运行微信机器人。用手机微信扫码绑定后，插件可以在后台收发私聊消息、传输文件和执行管理员派发的任务。
 
 ## 核心能力
@@ -88,6 +92,11 @@
 - 仅已绑定的管理员通道可以接收并落盘文件。文件存入当时所选工作区的 `.wechatbot-inbox/`，单文件上限为 25 MiB。
 - 聊天记忆按聊天隔离，管理员在不同工作区共用一份聊天记忆。主记忆保存精炼的长期印象和经验。
 - 所有 iLink Token、`context_token`、引用缓存与定时配置均以 `0600` 权限落盘于 `~/.dsh/dsh-wechatbot/`。
+
+## 环境与开发
+
+- Node.js ≥ 20。安装依赖后跑 `npm test`（等价于 `node --test`，测试会按平台自动跳过不可用的用例）。
+- 系统通知源（macOS `usernoted`、Windows `wpndatabase.db`）由 `lib/notifier.js` 以只读方式读取 SQLite：自带 Node 实现（依赖 Node 内置 `node:sqlite`）；本机装有 **Python 3** 时仍会先走 Python 路径（兼容既有行为，可用环境变量 `DSH_WECHATBOT_NOTIFIER_PYTHON=0` 强制走内置实现）。没有 Python 3 也能正常收到实时通知唤醒，此时会打印一条降级 warn，`wechat_status` 与检测服务状态里的 `notificationSource` 会显示 `backend: node`。Swift / C# 辅助组件按需在首次使用时编译，需要 Xcode Command Line Tools（macOS）或 .NET Framework 4.x（Windows）。若运行环境既无 `node:sqlite` 也无 Python 3，通知源才真正不可用，状态里会给出原因。
 
 ## License
 
