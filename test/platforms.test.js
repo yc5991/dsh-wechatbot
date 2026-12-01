@@ -319,11 +319,20 @@ con.commit(); con.close()
     assert.ok((await liveClient.ensureHelperBinary()).endsWith('.exe'))
     assert.ok((await liveClient.callHelper(['display'])).width > 0)
     const ocrPng = join(dir, 'ocr.png'), tilePng = join(dir, 'tile.png'), manifest = join(dir, 'm.json')
+    const languages = execFileSync('powershell.exe', ['-NoProfile', '-Command', `
+      $ErrorActionPreference = 'Stop'
+      [Windows.Globalization.Language,Windows.Globalization,ContentType=WindowsRuntime] | Out-Null
+      [Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]::AvailableRecognizerLanguages |
+        ForEach-Object { $_.LanguageTag }
+    `], { encoding: 'utf8', windowsHide: true })
+    const chinese = /^zh-(?:Hans|CN)/im.test(languages)
+    const sample = chinese ? '测试群消息识别' : 'Desktop message'
+    const font = chinese ? 'Microsoft YaHei' : 'Arial'
     execFileSync('powershell.exe', ['-NoProfile', '-Command', `
       Add-Type -AssemblyName System.Drawing
       $b = New-Object System.Drawing.Bitmap(420, 140); $g = [System.Drawing.Graphics]::FromImage($b)
       $g.Clear([System.Drawing.Color]::White)
-      $g.DrawString('测试群消息识别', (New-Object System.Drawing.Font('Microsoft YaHei', 22)), [System.Drawing.Brushes]::Black, 20, 45)
+      $g.DrawString('${sample}', (New-Object System.Drawing.Font('${font}', 22)), [System.Drawing.Brushes]::Black, 20, 45)
       $g.Dispose(); $b.Save('${ocrPng.replace(/'/g, "''")}'); $b.Dispose()
       $t = New-Object System.Drawing.Bitmap(64, 64); $gt = [System.Drawing.Graphics]::FromImage($t)
       $gt.Clear([System.Drawing.Color]::White); $gt.FillEllipse([System.Drawing.Brushes]::DodgerBlue, 8, 8, 48, 48)
@@ -331,8 +340,13 @@ con.commit(); con.close()
     `], { windowsHide: true })
     writeFileSync(manifest, JSON.stringify({ s1: tilePng }))
     assert.equal(Buffer.from((await liveClient.callHelper(['fingerprints', manifest])).s1, 'base64').length, 24 * 24 * 3)
-    const lines = await liveClient.ocrImage(ocrPng)
-    assert.match(lines.map((l) => l.text).join(''), /测试群消息识别/)
+    await t.test('recognize a rendered chat line with an installed OCR language', {
+      skip: !chinese && !/^en(?:-|$)/im.test(languages) && 'no Chinese or English recognizer on this host',
+    }, async () => {
+      const lines = await liveClient.ocrImage(ocrPng)
+      assert.ok(lines.map((line) => line.text).join(' ').includes(sample),
+        `Expected "${sample}" from Windows OCR. ${liveClient.lastOcrError || JSON.stringify(lines)}`)
+    })
   }
 })
 

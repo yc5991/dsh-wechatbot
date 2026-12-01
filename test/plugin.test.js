@@ -411,6 +411,8 @@ test('multi-chat batch send guard, shared quota, and AI sticker labeling', { tim
   t.mock.method(DetectorService.prototype, 'stop', async () => ({}))
   t.mock.method(MacOSWeChatClient.prototype, 'isRunning', async () => true)
   t.mock.method(MacOSWeChatClient.prototype, 'targetReadiness', async (targets) => ({ [targets[0].id]: true }))
+  t.mock.method(MacOSWeChatClient.prototype, 'targetCaptureProtection', async () => ({}))
+  t.mock.method(MacOSWeChatClient.prototype, 'hasCaptureProtectedWindow', async () => false)
   const sends = []
   const sentImages = []
   t.mock.method(MacOSWeChatClient.prototype, 'send', async function (text, options) {
