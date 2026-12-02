@@ -1,5 +1,7 @@
 # 微信机器人（dsh-wechatbot）
 
+[![CI](https://github.com/yc5991/dsh-wechatbot/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yc5991/dsh-wechatbot/actions/workflows/test.yml)
+
 [English](README.en.md)
 
 Windows 安装 PowerShell 7 后，可在仓库运行 `npm run doctor`。自检读取微信主窗口、UI Automation、OCR 语言包和剪贴板可用状态，只输出检查结果。iLink 私聊可单独使用。
